@@ -125,7 +125,7 @@ public static class Demo
                 ["hinted"] = locs.Count(l => l!["hint"] != null), ["ignored"] = 1,
                 ["entrances"] = g.Id == "d2" && Environment.GetEnvironmentVariable("APMT_SHOT_ENT") == "1"
                     ? new JsonArray(new JsonObject { ["name"] = "Kokiri Forest -> Deku Tree", ["region"] = g.Regions[0] },
-                                    new JsonObject { ["name"] = "Hyrule Field -> Lake Hylia", ["region"] = g.Regions[1] })
+                                    new JsonObject { ["name"] = "Hyrule Field -> Lake Hylia", ["region"] = g.Regions[1], ["leads_to"] = "Water Temple" })
                     : new JsonArray(),
                 ["events"] = g.Id == "d1"
                     ? new JsonArray(new JsonObject { ["name"] = "Defeated_False_Knight", ["location"] = "Defeated_False_Knight" },

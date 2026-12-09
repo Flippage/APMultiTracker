@@ -141,7 +141,7 @@
                     <StackPanel Orientation="Horizontal" Visibility="{Binding IsEntrance, Converter={StaticResource Vis}}" Margin="0,3,0,1">
                         <Border CornerRadius="6" Padding="7,1,7,2" Background="{StaticResource EntranceDimBrush}" ToolTip="{Binding StatusTip}">
                             <TextBlock FontSize="11.5" Foreground="{StaticResource EntranceBrush}" TextTrimming="CharacterEllipsis">
-                                <Run Text="NEW ENTRANCE" FontWeight="Bold"/>
+                                <Run Text="NEW ENTRANCE" FontWeight="Bold"/><Run Text="{Binding EntranceNote, Mode=OneWay}"/>
                             </TextBlock>
                         </Border>
                     </StackPanel>

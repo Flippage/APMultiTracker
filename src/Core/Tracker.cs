@@ -37,6 +37,8 @@ public sealed record CheckItem(long Id, string Name, string Region, string Statu
     public bool Extra { get; init; }
     /// <summary>A reachable entrance whose destination isn't known yet (entrance randomizers), like UT's unconnected lines.</summary>
     public bool IsEntrance => Status == "entrance";
+    /// <summary>Where a new entrance leads, when a castle sign has already shown it ("" otherwise).</summary>
+    public string EntranceNote => IsEntrance && Note != null ? "  " + Note : "";
     public bool HasHint => !string.IsNullOrEmpty(Hint);
     /// <summary>Sort order: by status, with excluded checks after the others of the same status (as UT groups them).</summary>
     public int Rank => Status switch { "in_logic" or "entrance" => 0, "glitched" => 2, "uncertain" => 3, "out_of_logic" => 4, _ => 6 } + (Excluded ? 1 : 0);
@@ -63,6 +65,7 @@ public sealed record CheckItem(long Id, string Name, string Region, string Statu
         "in_logic" when Excluded => "In logic (excluded)",
         "glitched" when Excluded => "Reachable with glitches / tricks (excluded)",
         "in_logic" => "In logic",
+        "entrance" when Note != null => "An entrance you can reach but haven't been through yet. A castle sign has shown where it leads",
         "entrance" => "An entrance you can reach but haven't been through yet. Where it leads shows up once you've found it",
         "glitched" => "Reachable with glitches / tricks",
         "ignored" => "Hidden",
@@ -430,8 +433,12 @@ public sealed class SlotView : INotifyPropertyChanged
                 if (n is JsonObject o && o["name"]?.GetValue<string>() is string name)
                 {
                     string region = o["region"]?.GetValue<string>() ?? "";
+                    string leadsTo = o["leads_to"]?.GetValue<string>() ?? "";
                     // Negative ids keep them apart from locations; explain / path look at the room the entrance is in.
-                    locs.Add(new CheckItem(-1 - (name.GetHashCode() & 0x3FFFFFFF), name, region, "entrance", false, null, region));
+                    locs.Add(new CheckItem(-1 - (name.GetHashCode() & 0x3FFFFFFF), name, region, "entrance", false, null, region)
+                    {
+                        Note = leadsTo.Length > 0 ? "leads to " + leadsTo : null,
+                    });
                 }
         if (Locked)
         {

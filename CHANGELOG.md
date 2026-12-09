@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.12.8
+
+- Fix (engine v0.4.22), **SM64: Spicy Mycena 64** 1.0.6: an entrance a castle sign had revealed disappeared from
+  the new entrances, even though you hadn't been through it and could still take it, and one revealed before you
+  could reach it never showed up at all. These entrances are listed again, and since you already know where they go,
+  the tag says so: **NEW ENTRANCE** leads to Tall, Tall Mountain.
+
 ## v0.12.7
 
 - Fix (engine v0.4.21): a game whose apworld never sets a finish condition showed **GO MODE** from the very start,

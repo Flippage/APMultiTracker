@@ -98,6 +98,49 @@ def has_real_goal(multiworld, player: int) -> bool:
                 and os.path.basename(code.co_filename).lower() == "baseclasses.py")
 
 
+_hinted_failed: set = set()
+
+
+def _hinted_destination(world, source_id, e) -> str:
+    """The apworld's own name for where a hinted entrance leads (e.g. "Tick-Tock Clock with Fast Time", which the
+    region name "Tick Tock Clock Moving" doesn't say), taken from the text the game's sign shows: "<destination> is at
+    <source>." Falls back to the region name."""
+    try:
+        text = world.get_entrance_hint_text(source_id)
+        if isinstance(text, str) and " is at " in text:
+            return text.split(" is at ", 1)[0]
+    except Exception:
+        pass
+    return e.connected_region.name if e.connected_region is not None else ""
+
+
+def hinted_entrances(world, state, seen: set) -> list[dict]:
+    """Spicy Mycena 64 (1.0.6+): an entrance a castle sign has revealed is connected, so its destination is known, but
+    switched off in logic until you go through it. Universal Tracker then lists it nowhere, though you can still take
+    it. Give it back as a new entrance (when its real rule lets you reach it), with where it leads."""
+    hinted = getattr(world, "hinted_entrance_access_rules", None)
+    connections = getattr(world, "randomized_entrance_connections", None)
+    if not isinstance(hinted, dict) or not isinstance(connections, dict) or state is None:
+        return []
+    found = []
+    for source_id, rule in list(hinted.items()):
+        e = connections.get(source_id)
+        if e is None or e.name in seen or e.parent_region is None:
+            continue
+        try:
+            reachable = e.parent_region.can_reach(state) and rule(state)
+        except Exception as ex:
+            if source_id not in _hinted_failed:  # say so once, rather than hide the entrance silently
+                _hinted_failed.add(source_id)
+                log.warning("Couldn't check hinted entrance %s: %r", e.name, ex)
+            continue
+        if reachable:
+            seen.add(e.name)
+            found.append({"name": e.name, "region": e.parent_region.name,
+                          "leads_to": _hinted_destination(world, source_id, e)})
+    return found
+
+
 def intended_goal(world, player: int) -> Optional[Callable]:
     """
     A replacement finish condition for a world known to lose its own, or None.
@@ -927,6 +970,7 @@ class SlotContext(CommonContext):
                 continue
             seen.add(e.name)
             entrances.append({"name": e.name, "region": e.parent_region.name if e.parent_region else ""})
+        entrances.extend(hinted_entrances(world, ret.state, seen))
 
         errors = [line.location_label for group, lines in getattr(core, 'log_lines', {}).items() if group < 0 for line in lines]
         # Events the logic has reached (UT's /event_inventory and /event_locations): the event and where it's from.
