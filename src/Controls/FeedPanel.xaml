@@ -70,16 +70,30 @@
         <ListBox x:Name="List" Grid.Row="2" Style="{StaticResource CheckList}" ScrollViewer.ScrollChanged="List_ScrollChanged">
             <ListBox.ItemTemplate>
                 <DataTemplate DataType="{x:Type local:FeedRow}">
+                    <StackPanel>
+                    <StackPanel x:Name="Head" Margin="8,14,8,8" Visibility="Collapsed">
+                        <TextBlock Text="{Binding Heading}" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="HeadNote" Text="{Binding Note}" FontSize="11.5" Foreground="{StaticResource SubBrush}" TextWrapping="Wrap"
+                                   Margin="0,2,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
                     <Border x:Name="Bd" CornerRadius="6" Padding="9,4,8,4" Margin="-6,0,0,0" BorderThickness="3,0,0,0"
                             BorderBrush="Transparent" Background="Transparent">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Left" Text="{Binding Message.TimeText}" Style="{StaticResource Mono}" FontSize="11"
-                                       Foreground="#6A6A6A" Width="40" Margin="0,2,6,0" VerticalAlignment="Top"/>
+                                       Foreground="#8A8A8A" Width="40" Margin="0,2,6,0" VerticalAlignment="Top" Background="Transparent"
+                                       ToolTip="{Binding Message.TimeTip}"/>
                             <TextBlock local:Segments.Source="{Binding Message.Segments}" FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=local:FeedPanel}}"
                                        TextWrapping="Wrap" Foreground="{StaticResource Text2Brush}" LineHeight="20"/>
                         </DockPanel>
                     </Border>
+                    </StackPanel>
                     <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding HasHeading}" Value="True">
+                            <Setter TargetName="Head" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding HasNote}" Value="True">
+                            <Setter TargetName="HeadNote" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding Mine}" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{StaticResource InLogicDimBrush}"/>
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource InLogicBrush}"/>

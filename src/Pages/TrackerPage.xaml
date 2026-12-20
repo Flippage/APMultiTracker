@@ -303,6 +303,12 @@
         </DataTemplate>
     </UserControl.Resources>
 
+    <!-- The tracker (and its feed), with the randomizers panel optionally docked on the far right -->
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition x:Name="RandoCol" Width="0"/>
+        </Grid.ColumnDefinitions>
     <!-- Tracker content, with the feed optionally docked on the right or along the bottom -->
     <Grid x:Name="DockRoot">
         <Grid.ColumnDefinitions>
@@ -334,6 +340,15 @@
                             <Path x:Name="FeedBtnIcon" Style="{StaticResource Icon}" Data="{StaticResource IconChat}" Stroke="{StaticResource Text2Brush}"/>
                         </Viewbox>
                         <TextBlock x:Name="FeedBtnText" Text="Feed" FontWeight="Normal" Foreground="{StaticResource Text2Brush}"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="RandoBtn" Style="{StaticResource OutlineButton}" Padding="14,0" Margin="0,0,8,0" Click="RandoBtn_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <Viewbox Width="15" Height="15">
+                            <Path x:Name="RandoBtnIcon" Style="{StaticResource Icon}" Stroke="{StaticResource Text2Brush}"
+                                  Data="M3,7 L7,7 L16,17 L21,17 M18,14 L21,17 L18,20 M3,17 L7,17 L10,13.7 M13,10.3 L16,7 L21,7 M18,4 L21,7 L18,10"/>
+                        </Viewbox>
+                        <TextBlock x:Name="RandoBtnText" Text="Randomizers" FontWeight="Normal" Margin="8,0,0,0" Foreground="{StaticResource Text2Brush}"/>
                     </StackPanel>
                 </Button>
                 <Button x:Name="RefreshAllBtn" Style="{StaticResource IconButton}" Tag="{StaticResource IconRefresh}" Margin="0,0,8,0"
@@ -983,7 +998,7 @@
             </Viewbox>
             <TextBlock x:Name="EmptyTitle" Text="Nothing to track yet" Style="{StaticResource ItemTitle}" FontSize="17" HorizontalAlignment="Center" Margin="0,14,0,0"/>
             <TextBlock x:Name="EmptySub" Style="{StaticResource Sub}" FontSize="13.5" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,0"
-                       Text="Add your multiworld's server and slot names, then activate it to track every game here."/>
+                       Text="Add your multiworld's server and slot names, then connect it to track every game here."/>
             <Button Style="{StaticResource AccentButton}" HorizontalAlignment="Center" Margin="0,18,0,0" Click="Multiworlds_Click"
                     Content="Set up a multiworld"/>
         </StackPanel>
@@ -1015,5 +1030,21 @@
         <Border x:Name="FeedDock" Background="{StaticResource CardBrush}" CornerRadius="12" Padding="14,10,14,12" Visibility="Collapsed">
             <local:FeedPanel x:Name="DockedFeed" Docked="True"/>
         </Border>
+    </Grid>
+        <Border x:Name="RandoDock" Grid.Column="1" Background="{StaticResource CardBrush}" CornerRadius="12" Padding="14,10,10,10"
+                Margin="0,26,24,20" Visibility="Collapsed">
+            <local:RandomizerPanel x:Name="DockedRando"/>
+        </Border>
+        <GridSplitter x:Name="RandoSplit" Grid.Column="1" Width="16" Margin="-20,26,0,20" HorizontalAlignment="Left" Background="Transparent"
+                      ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Cursor="SizeWE" Visibility="Collapsed"
+                      ToolTip="Drag to resize" DragCompleted="RandoSplit_DragCompleted">
+            <GridSplitter.Template>
+                <ControlTemplate TargetType="GridSplitter">
+                    <Grid Background="Transparent">
+                        <Border Width="4" Height="44" CornerRadius="2" Background="#333333" HorizontalAlignment="Center"/>
+                    </Grid>
+                </ControlTemplate>
+            </GridSplitter.Template>
+        </GridSplitter>
     </Grid>
 </UserControl>

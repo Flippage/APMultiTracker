@@ -11,7 +11,6 @@ namespace APMultiTracker;
 public partial class App : Application
 {
     public static AppConfig Config { get; private set; } = null!;
-    public static TwitchService Twitch { get; private set; } = null!;
     public static EngineHost Engine { get; private set; } = null!;
     public static TrackerStore Tracker { get; private set; } = null!;
     public static Updater Updater { get; private set; } = null!;
@@ -104,7 +103,6 @@ public partial class App : Application
             return;
         }
 
-        Twitch = new TwitchService();
         Engine = new EngineHost(Dispatcher);
         Tracker = new TrackerStore(Engine);
         Updater = new Updater(Config);
@@ -135,11 +133,10 @@ public partial class App : Application
 
     private async Task InitAsync()
     {
-        try { await Twitch.InitAsync(); } catch { }
         Updater.Start();
         _ = Rooms.CheckAllAsync();   // rooms that moved while the app was closed
         Engine.Detect();
-        await Engine.StartAsync();
+        if (Tracker.Live.Count > 0) await Engine.StartAsync();   // loading Archipelago takes seconds and memory
     }
 
     // ------------------------------------------------------------------ diagnostics
@@ -159,6 +156,9 @@ public partial class App : Application
     {
         try
         {
+            FeedLog.SelfTest();
+            foreach (var (typed, address) in new[] { ("38281", "archipelago.gg:38281"), (" :38281 ", "archipelago.gg:38281"), ("/connect 38281", "archipelago.gg:38281"), ("localhost:38281", "localhost:38281") })
+                if (EditMultiworldPage.ParseAddress(typed).Server != address) throw new InvalidOperationException($"'{typed}' wasn't read as {address}.");
             Demo.Feed(Tracker);   // ends by switching from the focused game to All games
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             await Task.Delay(300);
@@ -212,12 +212,8 @@ public partial class App : Application
     public void RestartInto(string exePath, string args)
     {
         IsExiting = true;
-        try { if (Config != null) ConfigStore.Save(Config); } catch { }
+        SaveAndHide();
         Engine?.KillNow();
-        // Free the single-instance lock first, or the new process would just hand off to us and quit.
-        try { _mutex?.ReleaseMutex(); } catch { }
-        _mutex?.Dispose();
-        _mutex = null;
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exePath, args) { UseShellExecute = false }); }
         catch { }
         Shutdown();
@@ -227,9 +223,22 @@ public partial class App : Application
     {
         if (IsExiting) return;
         IsExiting = true;
-        SaveConfig();
+        SaveAndHide();
         if (!DemoMode) Engine?.KillNow();
         Shutdown();
+    }
+
+    /// <summary>The engine takes a moment to leave its rooms: save everything and get out of sight first.</summary>
+    private void SaveAndHide()
+    {
+        foreach (Window w in Windows) w.Hide();
+        if (Config != null) SaveConfig();
+        if (Tracker != null) { LastSeen.Save(Tracker.Live); Tracker.CloseFeeds(); }
+        ConfigStore.ReadOnly = true;   // from here on the files belong to the next instance
+        // Free the single-instance lock, or an app started right now would just hand off to us and quit.
+        try { _mutex?.ReleaseMutex(); } catch { }
+        _mutex?.Dispose();
+        _mutex = null;
     }
 
     protected override void OnExit(ExitEventArgs e)

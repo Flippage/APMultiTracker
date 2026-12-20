@@ -10,7 +10,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>APMultiTracker</RootNamespace>
     <AssemblyName>APMultiTracker</AssemblyName>
-    <Version>0.12.8</Version>
+    <Version>0.13.0</Version>
     <Product>APMultiTracker</Product>
     <Description>Tracks every game in your Archipelago multiworld in one window.</Description>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
@@ -58,6 +58,8 @@
   <!-- Patch notes shown in the app -->
   <ItemGroup>
     <EmbeddedResource Include="..\CHANGELOG.md" LogicalName="CHANGELOG.md" />
+    <!-- Names of console covers, for the box art search (tools/build_art_index.py) -->
+    <EmbeddedResource Include="Assets\console-art.txt.gz" LogicalName="console-art.txt.gz" />
   </ItemGroup>
 
 </Project>

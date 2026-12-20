@@ -145,6 +145,12 @@ internal static class Brushes2
     public static readonly Brush Entrance = F(0x89F336);   // UT's colour for unconnected entrances
 }
 
+/// <summary>One randomizer a game has on, and what you've discovered of it (one tab of the randomizers panel).</summary>
+public sealed record RandoList(string Id, string Name, string From, string To, int Found, int Total, string Note, IReadOnlyList<RandoEntry> Rows);
+
+/// <summary>Label: From, as shown under the Group heading. To: what it turned out to be (empty = not found). Left: how many more there are. Fresh: the newest discovery.</summary>
+public sealed record RandoEntry(string From, string Label, string Group, IReadOnlyList<string> To, int Left, string State, IReadOnlyList<string> Fresh);
+
 /// <summary>Live state of one tracked slot, bound by the UI.</summary>
 public sealed class SlotView : INotifyPropertyChanged
 {
@@ -229,6 +235,50 @@ public sealed class SlotView : INotifyPropertyChanged
     public IReadOnlyList<string> SlotLockLocked { get; private set; } = Array.Empty<string>();
     public IReadOnlyList<string> SlotLockUnlocked { get; private set; } = Array.Empty<string>();
     private JsonObject? _lastSnapshot;
+    internal JsonObject? Snapshot => _lastSnapshot;
+    /// <summary>Showing the last session's data, from this time, until the room's live data arrives.</summary>
+    public DateTime? LastSeen { get; private set; }
+
+    internal void ShowLastSeen(JsonObject snapshot, bool locked, DateTime when)
+    {
+        Locked = locked;
+        ApplySnapshot(snapshot);
+        LastSeen = when;
+        Status = "offline";
+        Message = $"From your last session ({(when.Date == DateTime.Today ? when.ToString("t") : when.ToString("g"))})";
+        NotifyAll();
+    }
+
+    /// <summary>No longer connected: what's here stays, as the last session.</summary>
+    internal void GoOffline()
+    {
+        if (_lastSnapshot == null) Reset();
+        else ShowLastSeen(APMultiTracker.LastSeen.WithoutArea(_lastSnapshot), Locked, LastSeen ?? DateTime.Now);
+    }
+
+    public IReadOnlyList<RandoList> Randomizers { get; private set; } = Array.Empty<RandoList>();
+    private HashSet<string> _discovered = new(), _fresh = new();
+
+    private void ApplyRandomizers(JsonArray? lists)
+    {
+        static string Str(JsonNode? n) => n?.GetValue<string>() ?? "";
+        static IEnumerable<JsonObject> Objects(JsonNode? n) => (n as JsonArray)?.OfType<JsonObject>() ?? Enumerable.Empty<JsonObject>();
+        var raw = Objects(lists).Select(l => (Id: Str(l["id"]), l, rows: Objects(l["rows"]).Select(r =>
+            (From: Str(r["from"]), Label: Str(r["label"]), Group: Str(r["group"]), State: Str(r["state"]), Left: (int)Json.Long(r["left"]),
+             To: ((r["to"] as JsonArray) ?? new JsonArray()).Select(Str).ToList())).ToList())).ToList();
+        static string Key(string list, string group, string from, string to) => $"{list}\n{group}\n{from}\n{to}";
+        var now = raw.SelectMany(x => x.rows.SelectMany(r => r.To.Select(to => Key(x.Id, r.Group, r.From, to)))).ToHashSet();
+        // The newest discovery stays highlighted until the next one. What was found before connecting arrives all at
+        // once (into an empty list), so that isn't new.
+        var added = now.Where(k => !_discovered.Contains(k)).ToHashSet();
+        if (_discovered.Count == 0) _fresh.Clear();
+        else if (added.Count > 0) _fresh = added;
+        _discovered = now;
+        Randomizers = raw.Select(x => new RandoList(x.Id, Str(x.l["name"]), Str(x.l["from"]), Str(x.l["to"]),
+            (int)Json.Long(x.l["found"]), (int)Json.Long(x.l["total"]), Str(x.l["note"]),
+            x.rows.Select(r => new RandoEntry(r.From, r.Label.Length > 0 ? r.Label : r.From, r.Group, r.To, r.Left, r.State,
+                r.To.Where(to => _fresh.Contains(Key(x.Id, r.Group, r.From, to))).ToList())).ToList())).ToList();
+    }
 
     /// <summary>Called when the room's SlotLock state changes; re-applies the last snapshot with or without the lock.</summary>
     public void SetLocked(bool locked)
@@ -236,7 +286,12 @@ public sealed class SlotView : INotifyPropertyChanged
         if (locked == Locked) return;
         Locked = locked;
         Notify(nameof(Locked));
-        if (_lastSnapshot != null) ApplySnapshot(_lastSnapshot);
+        if (_lastSnapshot != null)
+        {
+            var (seen, status, message) = (LastSeen, Status, Message);
+            ApplySnapshot(_lastSnapshot);
+            if (seen != null) { LastSeen = seen; Status = status; Message = message; }   // still the old data
+        }
         else NotifyAll();
     }
     /// <summary>The room auto-releases on goal, so a goaled slot's remaining checks have been sent out.</summary>
@@ -288,6 +343,9 @@ public sealed class SlotView : INotifyPropertyChanged
     }
 
     public bool IsTracking => Status == "tracking";
+    private bool _online;
+    /// <summary>In the room, even if its logic couldn't be built.</summary>
+    public bool IsOnline => Status is "tracking" or "generating" || (IsError && _online);
     public bool IsBusy => Status is "connecting" or "generating" or "reconnecting";
     public bool IsError => Status == "error";
     public double Progress => Total > 0 ? (double)Checked / Total : 0;
@@ -329,7 +387,7 @@ public sealed class SlotView : INotifyPropertyChanged
         "generating" => "Building logic…",
         "reconnecting" => "Reconnecting…",
         "error" => "Error",
-        "offline" => "Not connected",
+        "offline" => LastSeen != null ? "Last session" : "Not connected",
         _ => Status,
     };
 
@@ -357,6 +415,7 @@ public sealed class SlotView : INotifyPropertyChanged
     {
         string game = m["game"]?.GetValue<string>() ?? "";
         if (game.Length > 0) Game = game;
+        _online = m["online"]?.GetValue<bool>() ?? false;
         Status = m["status"]?.GetValue<string>() ?? Status;
         Message = m["message"]?.GetValue<string>() ?? "";
     }
@@ -364,6 +423,7 @@ public sealed class SlotView : INotifyPropertyChanged
     public void ApplySnapshot(JsonObject m)
     {
         _lastSnapshot = m;
+        LastSeen = null;
         ApplyStatus(m);
         if (m["slotlock"] is JsonObject lockInfo)
         {
@@ -390,6 +450,7 @@ public sealed class SlotView : INotifyPropertyChanged
                     o["in_my_world"]?.GetValue<bool>() ?? false, o["prog"]?.GetValue<bool>() ?? false))
                 .OrderBy(h => h.Found).ThenBy(h => h.Item, NaturalComparer.Instance).ToList()
                 ?? new List<HintInfo>();
+        ApplyRandomizers(m["randomizers"] as JsonArray);
         ManualItems = (m["manual_items"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList()
                       ?? new List<string>();
         AutoRelease = m["auto_release"]?.GetValue<bool>() ?? false;
@@ -483,6 +544,8 @@ public sealed class SlotView : INotifyPropertyChanged
         Status = "offline";
         Message = "";
         HasData = false;
+        _lastSnapshot = null;
+        LastSeen = null;
         Locations = Array.Empty<CheckItem>();
         Items = Array.Empty<ItemCount>();
         Events = Array.Empty<EventItem>();
@@ -515,34 +578,47 @@ public sealed record FeedSegment(string Text, string Color);
 /// <summary>A server message (item sent, hint, chat, join…), like a line in the Text Client.</summary>
 public sealed record FeedMessage(string Kind, DateTime Time, IReadOnlyList<FeedSegment> Segments, IReadOnlyList<int> Players)
 {
+    /// <summary>The same for the same thing happening, so it's only listed once (null: nothing to recognise it by).</summary>
+    public string? Key { get; init; }
+    /// <summary>Happened while the tracker wasn't connected: some time between MissedFrom (null: the start) and Time.</summary>
+    public bool Missed { get; init; }
+    public DateTime? MissedFrom { get; init; }
+
     public string Text => string.Concat(Segments.Select(s => s.Text));
-    public string TimeText => Time.ToString("HH:mm");
+    public string TimeText => Missed ? "~" : Time.ToString("HH:mm");
+    public string TimeTip => !Missed ? Time.ToString("F") : MissedFrom is { } from ? $"Some time between {from:g} and {Time:g}" : $"Some time before {Time:g}";
     public bool IsItem => Kind is "ItemSend" or "ItemCheat";
     public bool IsHint => Kind == "Hint";
     public bool IsChat => Kind is "Chat" or "ServerChat";
 }
 
-/// <summary>A multiworld the engine is connected to: its slots and its message feed.</summary>
+/// <summary>A multiworld the engine is connected to (or the last session of one that isn't): its slots and its message feed.</summary>
 public sealed class LiveWorld
 {
-    public const int FeedLimit = 1500;
     public Multiworld World { get; }
     public List<SlotView> Slots { get; } = new();
-    public ObservableCollection<FeedMessage> Feed { get; } = new();
-    public LiveWorld(Multiworld world) => World = world;
+    public FeedLog Log { get; }
+    public IReadOnlyList<FeedMessage> Feed => Log.Messages;
+    /// <summary>When the first of its slots connected to the room; null while none is.</summary>
+    public DateTime? ConnectedAt { get; set; }
+    /// <summary>What was missed before ConnectedAt has been added to the feed (or can't be).</summary>
+    public bool CaughtUp { get; set; }
+    public LiveWorld(Multiworld world, Action<LiveWorld> feedLoaded)
+    {
+        World = world;
+        Log = new FeedLog(world.Id, () => feedLoaded(this));
+    }
 
     /// <summary>Each SlotLock player's still-locked slot names (a room can have more than one SlotLock player).</summary>
     public Dictionary<string, HashSet<string>> Locks { get; } = new();
     public bool IsLocked(string slotName) => Locks.Values.Any(l => l.Contains(slotName));
 
+    /// <summary>The room says every player has reached their goal.</summary>
+    public bool AllGoaled { get; set; }
+    public bool Finishing { get; set; }
+
     public int InLogic => Slots.Sum(s => s.ToDo);
     public bool HasData => Slots.Any(s => s.HasData);
-
-    public void AddFeed(FeedMessage m)
-    {
-        Feed.Add(m);
-        while (Feed.Count > FeedLimit) Feed.RemoveAt(0);
-    }
 }
 
 /// <summary>
@@ -557,7 +633,10 @@ public sealed class TrackerStore
     /// <summary>The active multiworld's slots (what the Tracker page and sidebar show).</summary>
     public ObservableCollection<SlotView> Slots { get; } = new();
     public Multiworld? Active { get; private set; }
-    public LiveWorld? ActiveLive => Active == null ? null : _live.GetValueOrDefault(Active.Id);
+    public LiveWorld? ActiveLive => Active == null ? null : _live.GetValueOrDefault(Active.Id) ?? _viewed;
+    /// <summary>The active multiworld when it isn't connected: shown as it was in its last session.</summary>
+    private LiveWorld? _viewed;
+    public bool IsViewing => Active != null && !IsConnected(Active);
     public IReadOnlyCollection<LiveWorld> Live => _live.Values;
     public bool IsConnected(Multiworld mw) => _live.ContainsKey(mw.Id);
 
@@ -568,12 +647,17 @@ public sealed class TrackerStore
     public event Action? WorldsChanged;
     /// <summary>A feed message arrived for the given multiworld.</summary>
     public event Action<LiveWorld, FeedMessage>? FeedAdded;
+    /// <summary>The saved feed was loaded, or what was missed was added to it.</summary>
+    public event Action<LiveWorld>? FeedMerged;
+    private readonly System.Windows.Threading.DispatcherTimer _feedSave = new() { Interval = TimeSpan.FromSeconds(3) };
 
     public TrackerStore(EngineHost engine)
     {
         _engine = engine;
         engine.Client.Message += OnMessage;
         engine.Connected += () => _ = TrackAllAsync();
+        _feedSave.Tick += (_, _) => { foreach (var w in _live.Values) w.Log.Flush(); };
+        _feedSave.Start();
         BoxArt.Changed += game =>
         {
             foreach (var w in _live.Values)
@@ -582,13 +666,14 @@ public sealed class TrackerStore
         };
     }
 
-    /// <summary>On startup: reconnect the multiworlds that were connected last time and show the active one.</summary>
+    /// <summary>On startup: reconnect the multiworlds that were connected last time (but not finished ones) and show the
+    /// active one. The engine is started separately, if there's anything to connect.</summary>
     public void Restore()
     {
         foreach (var id in App.Config.ConnectedMultiworldIds.ToList())
-            if (App.Config.Multiworlds.FirstOrDefault(m => m.Id == id) is { } mw) Connect(mw, save: false);
-        var active = App.Config.Multiworlds.FirstOrDefault(m => m.Id == App.Config.ActiveMultiworldId);
-        Activate(active);
+            if (App.Config.Multiworlds.FirstOrDefault(m => m.Id == id) is { Finished: false } mw) Connect(mw, starting: true);
+        SaveConnected();
+        View(App.Config.Multiworlds.FirstOrDefault(m => m.Id == App.Config.ActiveMultiworldId));
     }
 
     public SlotView? Find(string? id)
@@ -634,43 +719,194 @@ public sealed class TrackerStore
     public void Activate(Multiworld? mw)
     {
         if (mw != null && !_live.ContainsKey(mw.Id)) Connect(mw);
+        Show(mw);
+    }
+
+    /// <summary>Show this multiworld without connecting it: live if it's connected, else its last session.</summary>
+    public void View(Multiworld? mw)
+    {
+        if (mw != null && !_live.ContainsKey(mw.Id))
+        {
+            _viewed = NewWorld(mw);
+            BuildSlots(_viewed);
+            APMultiTracker.LastSeen.Restore(_viewed);
+        }
+        Show(mw);
+    }
+
+    private void Show(Multiworld? mw)
+    {
+        if (mw == null || _live.ContainsKey(mw.Id)) _viewed = null;
         Active = mw;
         App.Config.ActiveMultiworldId = mw?.Id;
         App.SaveConfig();
         Slots.Clear();
-        if (mw != null) foreach (var s in _live[mw.Id].Slots) Slots.Add(s);
+        if (ActiveLive is { } shown) foreach (var s in shown.Slots) Slots.Add(s);
         Changed?.Invoke(null);
         FocusChanged?.Invoke();
         WorldsChanged?.Invoke();
     }
 
+    private LiveWorld NewWorld(Multiworld mw) => new(mw, w => FeedMerged?.Invoke(w));
+
+    /// <summary>Saves every feed, and that nothing after now is in it.</summary>
+    public void CloseFeeds()
+    {
+        foreach (var live in _live.Values) SetOffline(live);
+    }
+
+    private static void SetOffline(LiveWorld live)
+    {
+        if (live.ConnectedAt == null) { live.Log.Flush(); return; }
+        live.ConnectedAt = null;
+        live.CaughtUp = false;
+        live.Log.Stop(DateTime.Now);
+    }
+
+    private void UpdateOnline(LiveWorld live)
+    {
+        if (!live.Slots.Any(s => s.IsOnline)) { if (live.ConnectedAt != null) SetOffline(live); }
+        else if (live.ConnectedAt == null)
+        {
+            live.ConnectedAt = DateTime.Now;
+            _ = CatchUpAsync(live, live.ConnectedAt.Value);
+        }
+    }
+
+    /// <summary>Adds what happened in the room since its feed was last live.</summary>
+    private async System.Threading.Tasks.Task CatchUpAsync(LiveWorld live, DateTime connected)
+    {
+        bool Current() => live.ConnectedAt == connected && _live.GetValueOrDefault(live.World.Id) == live;
+        try
+        {
+            await live.Log.Loaded;
+            var from = live.Log.Until;
+            for (int i = 0; i < 60 && Current() && !live.Slots.All(s => s.IsError || (s.IsTracking && s.LastSeen == null)); i++)
+                await System.Threading.Tasks.Task.Delay(250);   // each slot knows about its own items
+            if (!Current()) return;
+            await AddMissedAsync(live, from, connected, Current);
+            if (!Current()) return;
+            live.CaughtUp = true;
+            _ = FinishWhenReadyAsync(live);
+            if (live.World.RoomLink.Length == 0) return;
+            // The website is a minute or two behind the room
+            await System.Threading.Tasks.Task.Delay(TimeSpan.FromMinutes(2.5));
+            if (Current()) await AddMissedAsync(live, from, connected, Current);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("feed", $"{live.World.Name}: couldn't add what was missed", ex);
+            if (Current()) { live.CaughtUp = true; _ = FinishWhenReadyAsync(live); }
+        }
+    }
+
+    private async System.Threading.Tasks.Task AddMissedAsync(LiveWorld live, DateTime? from, DateTime until, Func<bool> current)
+    {
+        if (!_engine.Client.IsConnected) return;
+        string room = live.World.Id;
+        var website = live.World.RoomLink.Length == 0 ? null : await RoomLink.GetEventsAsync(live.World.RoomLink, live.Slots.Select(s => s.SlotName));
+        var own = await _engine.Client.RequestAsync(new JsonObject { ["cmd"] = "room_events", ["room"] = room }, TimeSpan.FromSeconds(60));
+        if (own?["seed"]?.GetValue<string>() is not { Length: > 0 } seed) return;
+
+        // The website knows about every player, the room itself is up to date about this multiworld's slots
+        List<JsonNode> Missing(string list, IEnumerable<JsonNode>? known, Func<JsonNode, string> key) =>
+            (known ?? Enumerable.Empty<JsonNode>()).Concat((own[list] as JsonArray ?? new JsonArray()).OfType<JsonNode>())
+            .DistinctBy(key).Where(n => !live.Log.Has(key(n))).ToList();
+        var hints = Missing("hints", null, h => $"h/{seed}/{h[1]}/{h[2]}");   // others' hints aren't announced to you either
+        var items = Missing("items", website?.Items, i => $"i/{seed}/{i[3]}/{i[2]}");
+        var goals = Missing("goals", website?.Goals.Select(g => (JsonNode)g), g => $"g/{seed}/{g}");
+
+        var missed = new List<FeedMessage>();
+        foreach (var (list, nodes) in new[] { ("hints", hints), ("items", items), ("goals", goals) })
+            foreach (var part in nodes.Chunk(2000))
+            {
+                var reply = await _engine.Client.RequestAsync(new JsonObject
+                {
+                    ["cmd"] = "render_events", ["room"] = room, [list] = new JsonArray(part.Select(n => n.DeepClone()).ToArray()),
+                }, TimeSpan.FromSeconds(60));
+                foreach (var m in (reply?["messages"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+                    missed.Add(ParseFeed(m, until) with { Missed = true, MissedFrom = from });
+            }
+        if (!current()) return;
+        int added = live.Log.Merge(missed);
+        Log.Info("feed", $"{live.World.Name}: added {added} missed events ({(website == null ? "tracked slots only" : "every player")})");
+        if (added > 0) FeedMerged?.Invoke(live);
+    }
+
     /// <summary>Start tracking a multiworld in the background.</summary>
-    public void Connect(Multiworld mw, bool save = true)
+    public void Connect(Multiworld mw, bool starting = false)
     {
         if (_live.ContainsKey(mw.Id)) return;
-        var live = new LiveWorld(mw);
-        BuildSlots(live);
+        LiveWorld live;
+        if (_viewed?.World.Id == mw.Id) live = _viewed;
+        else
+        {
+            live = NewWorld(mw);
+            BuildSlots(live);
+            APMultiTracker.LastSeen.Restore(live);
+        }
         _live[mw.Id] = live;
-        if (save) SaveConnected();
+        if (!starting)
+        {
+            SaveConnected();
+            _engine.StartIfStopped();
+        }
         WorldsChanged?.Invoke();
         _ = TrackWorldAsync(live);
     }
 
-    /// <summary>Stop tracking a multiworld. If it was showing, nothing is shown until another is activated.</summary>
-    public void Disconnect(Multiworld mw)
+    /// <summary>Stop tracking a multiworld. If it was showing, its last session stays on screen (unless it's being deleted).</summary>
+    public void Disconnect(Multiworld mw, bool deleting = false)
     {
-        if (!_live.Remove(mw.Id, out var live)) return;
+        if (!_live.Remove(mw.Id, out var live))
+        {
+            if (deleting) FeedLog.Delete(mw.Id);
+            if (deleting && Active?.Id == mw.Id) Show(null);
+            return;
+        }
+        SetOffline(live);
+        if (deleting) FeedLog.Delete(mw.Id);
+        else APMultiTracker.LastSeen.Save(new[] { live });
         SaveConnected();
         foreach (var s in live.Slots) _ = _engine.Client.UntrackAsync(s.Ref.Id);
         _ = _engine.Client.ClearFeedAsync(mw.Id);
-        if (Active?.Id == mw.Id) Activate(null);
-        else WorldsChanged?.Invoke();
+        if (Active?.Id != mw.Id) { WorldsChanged?.Invoke(); return; }
+        if (!deleting)
+        {
+            foreach (var s in live.Slots) s.GoOffline();
+            live.Locks.Clear();
+            live.AllGoaled = false;
+            _viewed = live;
+        }
+        Show(deleting ? null : mw);
     }
+
+    /// <summary>Once every player in the room has reached their goal and every game here shows how it ended, there's
+    /// nothing left to track: save that and leave the room. Connecting it again keeps it connected until the app closes.</summary>
+    private async System.Threading.Tasks.Task FinishWhenReadyAsync(LiveWorld live)
+    {
+        bool Ready() => live.AllGoaled && (live.CaughtUp || !_engine.Client.IsConnected) && !live.World.Finished && _live.GetValueOrDefault(live.World.Id) == live
+                        && live.Slots.All(s => s.IsError || (s.IsTracking && s.HasData && s.LastSeen == null));
+        if (live.Finishing || !Ready()) return;
+        live.Finishing = true;
+        await System.Threading.Tasks.Task.Delay(FinishDelay);   // the last goal may still release items
+        live.Finishing = false;
+        if (!Ready()) return;
+        Log.Info("tracker", $"{live.World.Name}: everyone has reached their goal, disconnecting");
+        Notice(live.World, "Everyone has reached their goal, so this multiworld was disconnected.");
+        live.World.Finished = true;
+        Disconnect(live.World);
+    }
+    internal static TimeSpan FinishDelay = TimeSpan.FromSeconds(5);
 
     /// <summary>Re-apply after a multiworld was edited (server, slots, folder…), keeping slots that didn't change.</summary>
     public void Reload(Multiworld mw)
     {
-        if (!_live.TryGetValue(mw.Id, out var live)) return;
+        if (!_live.TryGetValue(mw.Id, out var live))
+        {
+            if (Active?.Id == mw.Id) View(mw);
+            return;
+        }
         var old = live.Slots.ToList();
         BuildSlots(live, old);
         foreach (var o in old)
@@ -777,11 +1013,15 @@ public sealed class TrackerStore
         if (type == "error") { Log.Warn("engine", m["message"]?.GetValue<string>() ?? ""); return; }
         if (type == "feed") { AddFeed(m["room"]?.GetValue<string>(), m); return; }
         if (type == "locks") { ApplyLocks(m); return; }
+        if (type == "room_done") { ApplyRoomDone(m); return; }
         if (type == "feed_backlog")
         {
             string? room = m["room"]?.GetValue<string>();
-            if (room != null && _live.TryGetValue(room, out var lw) && lw.Feed.Count == 0 && m["messages"] is JsonArray arr)
-                foreach (var item in arr.OfType<JsonObject>()) AddFeed(room, item);
+            if (room != null && _live.TryGetValue(room, out var lw) && m["messages"] is JsonArray arr)
+            {
+                var last = lw.Feed.LastOrDefault(f => !f.Missed)?.Time ?? DateTime.MinValue;
+                foreach (var item in arr.OfType<JsonObject>().Where(i => ParseFeed(i).Time > last).ToList()) AddFeed(room, item);
+            }
             return;
         }
 
@@ -797,7 +1037,7 @@ public sealed class TrackerStore
         {
             // Say so (feed, notification) when a game goes into real go mode: not when it already was at startup,
             // and not when it's only thanks to pretend items.
-            bool hadData = slot.HasData, wasGo = slot.GoMode == "yes";
+            bool hadData = slot.HasData && slot.LastSeen == null, wasGo = slot.GoMode == "yes";
             slot.ApplySnapshot(m);
             if (hadData && !wasGo && slot.GoMode == "yes" && !slot.HasManual && !slot.Goal
                 && _live.Values.FirstOrDefault(l => l.Slots.Contains(slot)) is { } live)
@@ -825,20 +1065,38 @@ public sealed class TrackerStore
             App.SaveConfig();
         }
         Changed?.Invoke(slot);
+        if (_live.Values.FirstOrDefault(l => l.Slots.Contains(slot)) is { } world) UpdateOnline(world);
+        if (_live.Values.FirstOrDefault(l => l.AllGoaled && l.Slots.Contains(slot)) is { } done) _ = FinishWhenReadyAsync(done);
+    }
+
+    internal void ApplyRoomDone(JsonObject m)
+    {
+        if (m["room"]?.GetValue<string>() is not string room || !_live.TryGetValue(room, out var live)) return;
+        live.AllGoaled = m["done"]?.GetValue<bool>() ?? false;
+        if (live.AllGoaled) _ = FinishWhenReadyAsync(live);
+        else if (live.World.Finished)   // another game at the same address
+        {
+            live.World.Finished = false;
+            App.SaveConfig();
+        }
     }
 
     internal void AddFeed(string? room, JsonObject m)
     {
         if (room == null || !_live.TryGetValue(room, out var live)) return;
+        var msg = ParseFeed(m);
+        if (live.Log.Add(msg)) FeedAdded?.Invoke(live, msg);
+    }
+
+    private static FeedMessage ParseFeed(JsonObject m, DateTime? time = null)
+    {
         var segs = (m["segments"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
             .Select(x => new FeedSegment(x["text"]?.GetValue<string>() ?? "", x["color"]?.GetValue<string>() ?? ""))
             .ToList();
         var players = (m["players"] as JsonArray ?? new JsonArray()).Select(x => (int)Json.Long(x)).ToList();
         double t = m["time"] is JsonValue tv && tv.TryGetValue(out double d) ? d : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var msg = new FeedMessage(m["kind"]?.GetValue<string>() ?? "Text",
-            DateTimeOffset.FromUnixTimeMilliseconds((long)(t * 1000)).LocalDateTime, segs, players);
-        live.AddFeed(msg);
-        FeedAdded?.Invoke(live, msg);
+        return new FeedMessage(m["kind"]?.GetValue<string>() ?? "Text",
+            time ?? DateTimeOffset.FromUnixTimeMilliseconds((long)(t * 1000)).LocalDateTime, segs, players) { Key = m["key"]?.GetValue<string>() };
     }
 
     public void RaiseChanged(SlotView? slot) => Changed?.Invoke(slot);
@@ -867,6 +1125,7 @@ public sealed class TrackerStore
         foreach (var w in _live.Values)
             foreach (var s in w.Slots)
                 if (s.Status != "offline") { s.Status = "offline"; s.Message = ""; }
+        foreach (var w in _live.Values) UpdateOnline(w);
         Changed?.Invoke(null);
     }
 }

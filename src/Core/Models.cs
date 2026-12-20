@@ -77,6 +77,25 @@ public sealed class AppConfig
     public string ItemsSort { get; set; } = "";
     public bool ShowExplain { get; set; }
 
+    // ---- randomizers panel
+    public bool ShowRandomizers { get; set; }
+    /// <summary>In its own window instead of docked on the Tracker's right.</summary>
+    public bool RandomizersDetached { get; set; }
+    public bool RandomizersOnTop { get; set; }
+    public double RandomizerDockWidth { get; set; } = 350;
+    /// <summary>The detached window's place (width 0 = never opened).</summary>
+    public double RandomizersLeft { get; set; }
+    public double RandomizersTop { get; set; }
+    public double RandomizersWidth { get; set; }
+    public double RandomizersHeight { get; set; }
+    /// <summary>The tab last picked; a game without it shows its first.</summary>
+    public string RandomizerTab { get; set; } = "entrances";
+    /// <summary>Listed by what was found ("Hazy Maze Cave is at...") instead of by where.</summary>
+    public bool RandomizerPivot { get; set; }
+    public bool RandomizerShowMissing { get; set; }
+    /// <summary>A-Z under each heading, instead of the order the game's apworld lists them in.</summary>
+    public bool RandomizerAlphabetical { get; set; }
+
     // ---- app
     public bool StartWithWindows { get; set; }
     public bool AlwaysOnTop { get; set; }
@@ -97,6 +116,8 @@ public sealed class Multiworld
     /// <summary>Folder with the players' YAMLs (only needed by games that can't rebuild without one).</summary>
     public string YamlFolder { get; set; } = "";
     public List<SlotRef> Slots { get; set; } = new();
+    /// <summary>Every player has reached their goal: no longer connected by itself.</summary>
+    public bool Finished { get; set; }
     /// <summary>All games column order the user dragged into place (slot ids, left to right). Slots not listed go last.</summary>
     public List<string> ColumnOrder { get; set; } = new();
 }
@@ -109,16 +130,6 @@ public sealed class SlotRef
     public string Game { get; set; } = "";
 }
 
-public sealed class TokenSet
-{
-    public string AccessToken { get; set; } = "";
-    public string RefreshToken { get; set; } = "";
-    public DateTime ExpiresAtUtc { get; set; }
-    public string Login { get; set; } = "";
-    public string DisplayName { get; set; } = "";
-    public string ProfileImageUrl { get; set; } = "";
-}
-
 /// <summary>An update that's been downloaded and verified, waiting to be installed.</summary>
 public sealed class PendingUpdate
 {
@@ -126,12 +137,11 @@ public sealed class PendingUpdate
     public string ExePath { get; set; } = "";
 }
 
-public sealed record DeviceCode(string Code, string UserCode, string VerificationUri, int ExpiresIn, int Interval);
-
+/// <summary>A game found by the box art search. Detail: "Steam" or the console.</summary>
 public sealed class CategoryRef
 {
-    public string Id { get; set; } = "";
     public string Name { get; set; } = "";
+    public string Detail { get; set; } = "";
     public string BoxArtUrl { get; set; } = "";
 }
 

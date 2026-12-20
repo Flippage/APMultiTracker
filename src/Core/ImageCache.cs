@@ -19,7 +19,7 @@ namespace APMultiTracker;
 /// </summary>
 public static class ImageCache
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient Http = ArtSearch.CreateHttp();
     private static readonly Dictionary<string, ImageSource> Memory = new();
     private static readonly Dictionary<string, Task<ImageSource?>> InFlight = new();
     private static readonly string Dir =
@@ -89,7 +89,7 @@ public static class ImageCache
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.DecodePixelWidth = 144;
+            bmp.DecodePixelWidth = 288;   // wide covers are cropped to a tall frame
             bmp.StreamSource = new MemoryStream(bytes);
             bmp.EndInit();
             bmp.Freeze();

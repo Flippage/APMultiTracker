@@ -38,12 +38,12 @@ public partial class EditMultiworldPage : UserControl
             _slots.Add(new SlotRef { Id = s.Id, Name = s.Name, Game = s.Game });
         if (_slots.Count == 0) _slots.Add(new SlotRef());
         SlotList.ItemsSource = _slots;
-        Loaded += (_, _) => { if (world == null) NameBox.Focus(); };
+        Loaded += (_, _) => { if (world == null) { NameBox.Focus(); App.Engine.StartIfStopped(); } };
     }
 
     private MainWindow? Main => Window.GetWindow(this) as MainWindow;
 
-    /// <summary>Accepts host:port, "/connect host:port", ws(s)://… or archipelago://name:pass@host:port.</summary>
+    /// <summary>Accepts a port on its own (archipelago.gg's), host:port, "/connect host:port", ws(s)://… or archipelago://name:pass@host:port.</summary>
     public static (string Server, string? Slot, string? Password) ParseAddress(string text)
     {
         text = text.Trim();
@@ -56,6 +56,7 @@ public partial class EditMultiworldPage : UserControl
             return (m.Groups["host"].Value, user, pass);
         }
         text = Regex.Replace(text, "^wss?://", "", RegexOptions.IgnoreCase).TrimEnd('/');
+        if (Regex.IsMatch(text, @"^:?\d{1,5}$")) text = "archipelago.gg:" + text.TrimStart(':');
         return (text, null, null);
     }
 
@@ -140,6 +141,14 @@ public partial class EditMultiworldPage : UserControl
         {
             ShowFind("Enter the server and at least one slot name first.");
             return;
+        }
+        App.Engine.StartIfStopped();
+        if (App.Engine.State == EngineState.Starting)
+        {
+            FindBtn.IsEnabled = false;
+            ShowFind("Starting the engine\u2026");
+            while (App.Engine.State == EngineState.Starting) await System.Threading.Tasks.Task.Delay(200);
+            FindBtn.IsEnabled = true;
         }
         if (!App.Engine.Client.IsConnected)
         {
@@ -226,6 +235,7 @@ public partial class EditMultiworldPage : UserControl
         if (error != null) return null;
 
         var w = _original ?? new Multiworld();
+        if (w.Server != server) w.Finished = false;   // another room
         w.Name = name.Length > 0 ? name : server;
         w.Server = server;
         w.Password = PasswordBox.Password;

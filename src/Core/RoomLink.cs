@@ -3,13 +3,18 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace APMultiTracker;
 
 /// <summary>What archipelago.gg (or another Archipelago web host) says about a room.</summary>
-public sealed record RoomStatus(int LastPort, IReadOnlyList<RoomPlayer> Players);
+public sealed record RoomStatus(int LastPort, IReadOnlyList<RoomPlayer> Players, string Tracker);
+
+/// <summary>What has happened in a room, for every player (not when: the room doesn't record that). Items:
+/// [receiver, item, location, finder, flags], per receiver in the order they got them; goals: slots.</summary>
+public sealed record RoomEvents(List<JsonArray> Items, List<int> Goals);
 
 /// <summary>
 /// Room links like https://archipelago.gg/room/AbC123…: lets the app wake a sleeping room and find the port it's on now
@@ -73,11 +78,37 @@ public static class RoomLink
                     slot++;
                 }
             }
-            return new RoomStatus(port, players);
+            return new RoomStatus(port, players, r.TryGetProperty("tracker", out var t) ? t.GetString() ?? "" : "");
         }
         catch (Exception ex)
         {
             Log.Warn("room", $"Couldn't read room status: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>From the room's public tracker. Null when it can't be read, or it's not the room these players are in.</summary>
+    public static async Task<RoomEvents?> GetEventsAsync(string link, IEnumerable<string> players)
+    {
+        if (Split(link) is not { } p || await GetStatusAsync(link) is not { Tracker.Length: > 0 } status) return null;
+        if (!players.All(n => status.Players.Any(r => r.Name == n))) return null;
+        try
+        {
+            string json = await Http.GetStringAsync($"{p.Base}/api/tracker/{status.Tracker}");
+            return await Task.Run(() =>
+            {
+                var root = JsonNode.Parse(json)!;
+                IEnumerable<JsonNode> Team(string list) => root[list]!.AsArray().Where(e => (int)e!["team"]! == 0)!;
+                var items = Team("player_items_received").SelectMany(e => e["items"]!.AsArray()
+                        .Where(i => (long)i![1]! > 0)   // the rest came from the server, not from a place
+                        .Select(i => new JsonArray((int)e["player"]!, (long)i![0]!, (long)i[1]!, (int)i[2]!, (int)i[3]!))).ToList();
+                var goals = Team("player_status").Where(e => (int)e["status"]! == 30).Select(e => (int)e["player"]!).ToList();
+                return new RoomEvents(items, goals);
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("room", $"Couldn't read what happened in the room: {ex.Message}");
             return null;
         }
     }

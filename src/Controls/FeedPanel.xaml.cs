@@ -10,8 +10,13 @@ using System.Windows.Media;
 
 namespace APMultiTracker;
 
-/// <summary>A feed message as shown: highlighted when it involves one of the active multiworld's slots.</summary>
-public sealed record FeedRow(FeedMessage Message, bool Mine);
+/// <summary>A feed message as shown: highlighted when it involves one of the active multiworld's slots, with a heading
+/// above the first one of a day, or of what was missed.</summary>
+public sealed record FeedRow(FeedMessage Message, bool Mine, string? Heading, string? Note)
+{
+    public bool HasHeading => Heading != null;
+    public bool HasNote => Note != null;
+}
 
 /// <summary>
 /// The room's messages as they happen (like Archipelago's Text Client) for the active multiworld, with filters and a
@@ -19,7 +24,7 @@ public sealed record FeedRow(FeedMessage Message, bool Mine);
 /// </summary>
 public partial class FeedPanel : UserControl
 {
-    private readonly ObservableCollection<FeedRow> _shown = new();
+    private ObservableCollection<FeedRow> _shown = new();
     private HashSet<int> _mine = new();
     private string _mineKey = "";
     private LiveWorld? _world;
@@ -47,6 +52,13 @@ public partial class FeedPanel : UserControl
         };
         App.Tracker.FocusChanged += () => { if (IsVisible) FollowFocusedGame(); };
         App.Tracker.FeedAdded += OnFeedAdded;
+        App.Tracker.FeedMerged += world =>
+        {
+            if (!IsVisible || world != App.Tracker.ActiveLive) return;
+            bool atBottom = _atBottom;
+            Rebuild();
+            if (atBottom) ScrollToEnd();
+        };
         IsVisibleChanged += (_, e) =>
         {
             if (!(bool)e.NewValue) return;
@@ -129,14 +141,25 @@ public partial class FeedPanel : UserControl
         return _mine.Count == 0 || IsMine(m);
     }
 
+    private FeedRow Row(FeedMessage m, FeedMessage? before)
+    {
+        bool first = before == null || before.Missed != m.Missed || (m.Missed ? before.Time != m.Time : before.Time.Date != m.Time.Date);
+        if (!first) return new FeedRow(m, IsMine(m), null, null);
+        if (!m.Missed) return new FeedRow(m, IsMine(m), m.Time.ToString("dddd d MMMM yyyy"), null);
+        string note = "The room doesn't record when things happened, so these have no exact time."
+            + (_world?.World.RoomLink.Length == 0 ? " Add the room's link to this multiworld to fill in what the other players did too." : "");
+        return new FeedRow(m, IsMine(m), m.MissedFrom is { } from ? $"While you were away: {from:g} – {m.Time:g}" : $"Before {m.Time:g}", note);
+    }
+
     public void Rebuild()
     {
         LoadFilters();   // the other feed (page or docked) may have changed them
         _world = App.Tracker.ActiveLive;
         _mineKey = MineKey();
         _mine = _mineKey.Length == 0 ? new() : _mineKey.Split(',').Select(int.Parse).ToHashSet();
-        _shown.Clear();
-        if (_world != null) foreach (var m in _world.Feed) if (Passes(m)) _shown.Add(new FeedRow(m, IsMine(m)));
+        var rows = new List<FeedRow>();
+        if (_world != null) foreach (var m in _world.Feed) if (Passes(m)) rows.Add(Row(m, rows.Count > 0 ? rows[^1].Message : null));
+        List.ItemsSource = _shown = new ObservableCollection<FeedRow>(rows);
         UpdateEmpty();
         UpdateAs();
         UpdateCount();
@@ -145,7 +168,7 @@ public partial class FeedPanel : UserControl
 
     private void UpdateCount()
     {
-        DockCount.Text = _world == null ? "" : $"· {_world.Feed.Count}";
+        DockCount.Text = _world == null ? "" : $"· {_world.Feed.Count:N0}";
         CountChanged?.Invoke();
     }
 
@@ -154,8 +177,7 @@ public partial class FeedPanel : UserControl
         if (!IsVisible || world != _world) return;
         UpdateCount();
         if (!Passes(m)) return;
-        while (_shown.Count >= LiveWorld.FeedLimit) _shown.RemoveAt(0);
-        _shown.Add(new FeedRow(m, IsMine(m)));
+        _shown.Add(Row(m, _shown.Count > 0 ? _shown[^1].Message : null));
         UpdateEmpty();
         if (_atBottom) ScrollToEnd();
         else JumpBtn.Visibility = Visibility.Visible;
@@ -167,9 +189,10 @@ public partial class FeedPanel : UserControl
         EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         if (!empty) return;
         (EmptyTitle.Text, EmptySub.Text) = _world == null
-            ? ("No multiworld active", "Activate one on Multiworlds to see its messages here.")
+            ? ("No multiworld active", "Connect one on Multiworlds to see its messages here.")
             : _world.Feed.Count == 0
-                ? ("Waiting for messages", "Items sent, hints and chat in this room will show up here as they happen.")
+                ? App.Tracker.IsViewing ? ("No messages", "Connect this multiworld to fill in what has happened in its room.")
+                : ("Waiting for messages", "Items sent, hints and chat in this room will show up here as they happen.")
                 : ("Nothing matches", "Try another filter.");
     }
 

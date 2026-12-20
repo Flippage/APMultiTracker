@@ -15,7 +15,6 @@ public static class ConfigStore
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "APMultiTracker");
 
     private static string ConfigPath => Path.Combine(Dir, "config.json");
-    private static string TokenPath => Path.Combine(Dir, "tokens.dat");
 
     private static readonly JsonSerializerOptions Opts = new()
     {
@@ -27,6 +26,8 @@ public static class ConfigStore
 
     public static AppConfig Load()
     {
+        // The Twitch sign-in older versions had (for searching box art) is gone
+        try { File.Delete(Path.Combine(Dir, "tokens.dat")); } catch { }
         try
         {
             if (File.Exists(ConfigPath))
@@ -78,31 +79,5 @@ public static class ConfigStore
         if (string.IsNullOrEmpty(s) || !s.StartsWith("dpapi:")) return s ?? "";
         try { return System.Text.Encoding.UTF8.GetString(Native.Unprotect(Convert.FromBase64String(s[6..]))); }
         catch { return ""; }
-    }
-
-    public static TokenSet? LoadTokens()
-    {
-        try
-        {
-            if (!File.Exists(TokenPath)) return null;
-            return JsonSerializer.Deserialize<TokenSet>(Native.Unprotect(File.ReadAllBytes(TokenPath)));
-        }
-        catch { return null; }
-    }
-
-    public static void SaveTokens(TokenSet? tokens)
-    {
-        if (ReadOnly) return;
-        try
-        {
-            if (tokens == null)
-            {
-                if (File.Exists(TokenPath)) File.Delete(TokenPath);
-                return;
-            }
-            Directory.CreateDirectory(Dir);
-            File.WriteAllBytes(TokenPath, Native.Protect(JsonSerializer.SerializeToUtf8Bytes(tokens)));
-        }
-        catch { }
     }
 }

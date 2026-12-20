@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.13.0
+
+- New: the **Randomizers** panel (engine v0.4.30). The new button in the Tracker's header lists what your game's
+  randomizers turned out to be, as you discover them, e.g. Bob-omb Battlefield leads to Hazy Maze Cave. Dock it
+  beside the tracker, or open it in its own window for a second screen (with an always-on-top pin).
+  - One tab per randomizer. **Entrances** works with any game that reports the entrances you go through (SM64: Spicy
+    Mycena 64, with its sub-areas, their exits and the castle returns when those are shuffled; Pokémon FireRed and
+    LeafGreen; Diddy Kong Racing). **Wild Pokémon**, for FireRed and LeafGreen, lists
+    where each Pokémon you've seen lives.
+  - Entrances are listed in the game's own order (SM64's levels in level order); click the column title for A–Z.
+  - Search it, swap the columns to look up where a place is, or turn on **Not found** to list what's left.
+  - Nothing is spoiled: an answer only appears once the game reports that you've found it.
+- Faster start:
+  - Your games show up straight away as they were when you closed the tracker, marked **Last session**, until the
+    live data takes over a few seconds later.
+  - Archipelago loads up to twice as fast from the second launch on: compiled custom apworlds are kept, instead of
+    being compiled again every time.
+  - The engine starts 2 seconds sooner, and connecting to a room on archipelago.gg is a little quicker.
+- Disconnected multiworlds keep their last session: press **View** on the Multiworlds page to look back at one, and
+  **Connect** to go live.
+- Once every player in a room has reached their goal, the tracker saves how it ended, disconnects, and stops connecting
+  to it at launch.
+- The **feed** is kept: all of a multiworld's messages are there the next time you open the tracker, until you delete
+  that multiworld, also once its room has finished.
+  - What happened while the tracker wasn't connected is added when it connects: items, goals and your games' hints. With a
+    room link that covers every player, without one it covers your own slots.
+  - Messages are grouped by day. Archipelago doesn't record when things happened, so what you missed is listed under
+    "While you were away", with the times it happened between. Chat from that time can't be recovered.
+  - The feed's Clear button is gone, now that the feed is something to look back at.
+- For a room on archipelago.gg you can now type just its port as the server.
+- Archipelago is only loaded when there's a multiworld to connect.
+- Closing is instant: the window no longer stays on screen while the engine leaves its rooms.
+- Fix: for up to a second after connecting, games with shuffled entrances showed a wrong list (entrances you'd already
+  found as new, and hardly any checks in logic).
+- Box art no longer needs Twitch: the sign-in is gone. Click a game's art to search Steam and about 44,000 console covers instead,
+  with no account. Each game is looked up once, and more games now get art by themselves.
+
 ## v0.12.8
 
 - Fix (engine v0.4.22), **SM64: Spicy Mycena 64** 1.0.6: an entrance a castle sign had revealed disappeared from

@@ -8,7 +8,7 @@ using System.Windows.Threading;
 namespace APMultiTracker;
 
 /// <summary>
-/// Search box + Twitch category results with box art, shown in a popup that floats over the window.
+/// Search box + matching games with box art, shown in a popup that floats over the window.
 /// Debounced (300 ms), cancels stale requests. Closes on pick, Escape, outside click, or window move/deactivate.
 /// </summary>
 public partial class CategoryPicker : UserControl
@@ -196,20 +196,13 @@ public partial class CategoryPicker : UserControl
             ShowStatus(null);
             return;
         }
-        if (!App.Twitch.IsSignedIn)
-        {
-            CloseResults();
-            ShowStatus("Connect Twitch in Settings to search box art.");
-            return;
-        }
-
         var cts = _cts = new CancellationTokenSource();
         try
         {
-            var list = await App.Twitch.SearchCategoriesAsync(q, cts.Token);
+            var list = await ArtSearch.SearchAsync(q, cts.Token);
             if (cts.IsCancellationRequested) return;
             Results.ItemsSource = list;
-            ShowStatus(list.Count == 0 ? "No categories found." : null);
+            ShowStatus(list.Count == 0 ? "No games found." : null);
             if (list.Count > 0 && Query.IsKeyboardFocusWithin) OpenResults();
             else CloseResults();
         }

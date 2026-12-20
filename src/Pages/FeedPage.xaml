@@ -9,10 +9,6 @@
         </Grid.RowDefinitions>
 
         <DockPanel Margin="0,0,0,16">
-            <Button DockPanel.Dock="Right" Style="{StaticResource OutlineButton}" Padding="18,0" Click="Clear_Click"
-                    ToolTip="Clear the messages shown here (the room isn't affected)">
-                <TextBlock Text="Clear" FontWeight="Normal" Foreground="{StaticResource Text2Brush}"/>
-            </Button>
             <StackPanel>
                 <TextBlock Text="Feed" Style="{StaticResource H1}"/>
                 <TextBlock x:Name="SubText" Style="{StaticResource Sub}" FontSize="13" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>

@@ -7,14 +7,19 @@ the results to the app over a local WebSocket.
 
 Requires Universal Tracker (tracker.apworld) to be installed alongside it.
 """
+import sys
 from typing import ClassVar
 
 from settings import Group
 from worlds.AutoWorld import World
 from worlds.LauncherComponents import Component, Type, components, icon_paths
 
-ENGINE_VERSION = "0.4.22"
+ENGINE_VERSION = "0.4.30"
 COMPONENT_NAME = "APMultiTracker Engine"
+
+if COMPONENT_NAME in sys.argv:   # not when Archipelago is doing something else
+    from . import compiled
+    compiled.start()
 
 
 def launch_engine(*args: str) -> None:

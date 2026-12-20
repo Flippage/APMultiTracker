@@ -47,8 +47,8 @@ in one place, with a faster, cleaner interface.
 | 📍 **Current area** | For games whose client reports where you are (Pokémon Emerald, The Minish Cap, Paper Mario: The Thousand-Year Door, Twilight Princess, CrossCode, The Wind Waker, and any game whose apworld has a Universal Tracker map with auto-tabbing, like Donkey Kong 64), the checks in the area you're standing in go to the top of the list under **📍 Current area**, and the game's column shows where you are. Needs the game's own client to be connected. |
 | 🔒 **SlotLock** | In a room with a SlotLock player, games it has locked show **LOCKED** with nothing in logic, and unlock by themselves when their Unlock item arrives. |
 | 🚫 **Excluded checks** | Checks excluded in a YAML are dimmed and tagged (or hidden, in Settings) and never count toward a game's number. |
-| 🖼️ **Box art** | Pulled from Twitch by game name with no login. Click the art to pick a different one (optional Twitch connect). |
-| 💬 **Feed** | The room's messages as they happen, like the Text Client: items sent, hints, chat and goals, colour-coded and filterable. Chat or `!hint` from any of your slots. Show it on its own page or docked beside the Tracker. |
+| 🖼️ **Box art** | Found by game name, once per game. Click the art to search Steam and ~44,000 console covers ([libretro thumbnails](https://github.com/libretro-thumbnails)) for a different one. No account needed. |
+| 💬 **Feed** | The room's messages as they happen, like the Text Client: items sent, hints, chat and goals, colour-coded and filterable. Chat or `!hint` from any of your slots. Show it on its own page or docked beside the Tracker. Kept until you delete the multiworld, and what happened while you weren't connected is filled in (add the room link to cover every player). |
 | 🌍 **Several multiworlds at once** | Save rooms with their server and slots (**Find slots in this room** lists everyone). Keep several connected and switch between them instantly. |
 | ⚙️ **Zero fuss engine** | One click installs the engine into Archipelago; the app starts and stops it for you. |
 | ⬆️ **Auto-updates** | Checks GitHub for new versions, downloads in the background and installs in one click. |
@@ -80,6 +80,10 @@ Type in the box at the bottom to chat or run server commands such as `!hint Hook
 Messages involving any of your games are highlighted in green. Each message shows once, even though every tracked
 slot hears it, and the tracker's own connections are hidden.
 
+The whole feed is saved until you delete the multiworld. What happened while the tracker wasn't connected is added when
+it connects, under **While you were away**: Archipelago doesn't record the exact times, and missed chat can't be
+recovered. With the room's link, that covers every player instead of only your own slots.
+
 <p align="center">
   <img src="docs/screenshots/feed.png" alt="The room's message feed" width="900">
 </p>
@@ -95,11 +99,28 @@ remembers its size. When a game is focused, the feed chats as that game's slot.
   <img src="docs/screenshots/tracker-feed-bottom.png" alt="Feed docked along the bottom of the Tracker" width="440">
 </p>
 
+## Randomizers
+
+Click **Randomizers** in the Tracker's header to list what your game's randomizers turned out to be, as you discover
+them: which entrance leads where, or where each wild Pokémon lives. Dock it beside your checks, or open it in its own
+window for a second screen. Search it, swap the columns to look up where a place is, or turn on **Not found** to see
+what's left. Nothing is spoiled: an answer only appears once the game reports that you've found it.
+
+Entrances work with any game that reports the ones you go through, such as SM64: Spicy Mycena 64, Pokémon FireRed and
+LeafGreen, and Diddy Kong Racing. Wild Pokémon work for FireRed and LeafGreen.
+
+<p align="center">
+  <img src="docs/screenshots/randomizers.png" alt="The Randomizers panel docked beside the Tracker" width="900">
+</p>
+
 ## Several multiworlds at once
 
-Every multiworld you **Activate** stays connected in the background. The sidebar, Tracker and Feed show the active
+Every multiworld you **Connect** stays connected in the background. The sidebar, Tracker and Feed show the active
 one; use **Switch multiworld** on the Tracker (or **Switch to** on Multiworlds) to jump between them instantly, with
 no reloading. **Disconnect** stops tracking one. Connected multiworlds reconnect when you start the app.
+
+**Disconnect** one and its last session is kept: **View** shows it without connecting. When every player in a room has
+reached their goal, the tracker disconnects from it by itself.
 
 ## Updates
 
@@ -119,7 +140,7 @@ Your multiworlds and settings are kept. The tracker engine inside Archipelago up
 1. Download **`APMultiTracker-vX.Y.Z.zip`** from [Releases](../../releases/latest), unzip, run `APMultiTracker.exe`.
 2. Click **Install engine** when asked. It copies `apmultitracker.apworld` into Archipelago's `custom_worlds` folder.
    (Archipelago is found automatically; change it in Settings if yours is somewhere else.)
-3. **Multiworlds → New multiworld**: paste the server (e.g. `archipelago.gg:38281`), enter one slot name and click
+3. **Multiworlds → New multiworld**: enter the server (`archipelago.gg:38281`, or just the port `38281`), enter one slot name and click
    **Find slots in this room** to add the rest. **Save & track**.
 
 <p align="center">
@@ -177,7 +198,7 @@ For engine development, point Settings → Archipelago folder at an Archipelago 
 ## Privacy
 
 Settings live in `%APPDATA%\APMultiTracker`, including the window's size and position, the page you were on and the
-Tracker's view toggles, so the app opens the way you left it. Room passwords and the optional Twitch token are encrypted for your
+Tracker's view toggles, so the app opens the way you left it. Room passwords are encrypted for your
 Windows user (DPAPI). The engine only listens on 127.0.0.1 and requires a per-session token.
 
 ## Credits

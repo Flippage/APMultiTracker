@@ -49,6 +49,13 @@ class EngineError(Exception):
     pass
 
 
+def room_address(server: str) -> str:
+    """What to connect to. Without a scheme CommonClient tries ws:// before wss://, but archipelago.gg's rooms only take
+    wss://, so the first try always fails: half a second wasted, or many when the room is slow to answer."""
+    host = server.partition("/")[0].partition(":")[0].strip().lower()
+    return f"wss://{server.strip()}" if host == "archipelago.gg" else server
+
+
 def _ut():
     """Universal Tracker's modules, imported lazily so a missing UT is reported instead of crashing."""
     try:
@@ -101,14 +108,15 @@ def has_real_goal(multiworld, player: int) -> bool:
 _hinted_failed: set = set()
 
 
-def _hinted_destination(world, source_id, e) -> str:
-    """The apworld's own name for where a hinted entrance leads (e.g. "Tick-Tock Clock with Fast Time", which the
+def leads_to(world, source_id, e) -> str:
+    """The apworld's own name for where an entrance leads (e.g. "Tick-Tock Clock with Fast Time", which the
     region name "Tick Tock Clock Moving" doesn't say), taken from the text the game's sign shows: "<destination> is at
     <source>." Falls back to the region name."""
     try:
         text = world.get_entrance_hint_text(source_id)
         if isinstance(text, str) and " is at " in text:
-            return text.split(" is at ", 1)[0]
+            name = text.split(" is at ", 1)[0]
+            return name[:1].upper() + name[1:]   # "the Castle Lobby"
     except Exception:
         pass
     return e.connected_region.name if e.connected_region is not None else ""
@@ -137,7 +145,7 @@ def hinted_entrances(world, state, seen: set) -> list[dict]:
         if reachable:
             seen.add(e.name)
             found.append({"name": e.name, "region": e.parent_region.name,
-                          "leads_to": _hinted_destination(world, source_id, e)})
+                          "leads_to": leads_to(world, source_id, e)})
     return found
 
 
@@ -428,7 +436,7 @@ class SlotContext(CommonContext):
 
     def __init__(self, engine: "Engine", sid: str, server: str, slot_name: str, password: Optional[str],
                  yaml_folder: str, room: str = ""):
-        super().__init__(server, password or None)
+        super().__init__(room_address(server), password or None)
         self.engine = engine
         self.sid = sid
         self.auth = slot_name
@@ -445,6 +453,7 @@ class SlotContext(CommonContext):
         self.deferred_keys: list[str] = []
         self.deferred_callback: Optional[Callable] = None
         self.area = None   # areas.AreaWatcher: where the player is, for games whose client reports it
+        self.randomizers: list = []   # what the player has discovered of each randomizer (randomizers.py)
         self.uncertain_note = ""   # set when some checks' logic can't be known (see uncertain_checks)
         self.extra_rows: list[dict] = []   # rows that aren't checks (see EXTRA_ROWS)
         self.persist_id = ""
@@ -455,6 +464,9 @@ class SlotContext(CommonContext):
         self.retry_failed_connect = False   # first connection failed (e.g. room asleep): keep trying
         self._hint_capture: Optional[list] = None   # server replies collected while buying a hint
         self._hint_lock = asyncio.Lock()
+        self.values_deadline = 0.0   # see _values_pending
+        self.goal_keys: set[str] = set()
+        self.room_done: Optional[bool] = None
         self.updater_task = asyncio.create_task(self._updater(), name=f"updater {sid}")
         self.watchdog_task = asyncio.create_task(self._watchdog(), name=f"watchdog {sid}")
 
@@ -522,7 +534,9 @@ class SlotContext(CommonContext):
             elif cmd == "Connected":
                 self.slot_data = args.get("slot_data") or {}
                 self.engine.ensure_lock_watchers(self)
-                self.set_notify(self._status_key)   # goal reached? (resent on every reconnect by CommonContext)
+                # Goal reached? (resent on every reconnect by CommonContext)
+                self.goal_keys = self._player_status_keys()
+                self.set_notify(self._status_key, *self.goal_keys)
                 self.engine.spawn(self._initialize(), f"init {self.sid}")
             elif cmd in ("RoomUpdate", "ReceivedItems", "LocationInfo"):
                 self.watcher_event.set()
@@ -530,6 +544,7 @@ class SlotContext(CommonContext):
                 keys = args.get("keys", {})
                 if self._hint_key in keys or self._status_key in keys:
                     self.watcher_event.set()
+                self._check_room_done(keys)
                 self._deferred_changed([k for k in self.deferred_keys if k in keys])
                 for k in keys:
                     self._area_value(k, keys[k])
@@ -537,6 +552,7 @@ class SlotContext(CommonContext):
                 key = args.get("key", "")
                 if key in (self._hint_key, self._status_key):
                     self.watcher_event.set()
+                self._check_room_done([key])
                 self._deferred_changed([key] if key in self.deferred_keys else [])
                 self._area_value(key, args.get("value"))
             elif cmd == "Bounced":
@@ -555,6 +571,21 @@ class SlotContext(CommonContext):
     def _status_key(self) -> str:
         return f"_read_client_status_{self.team}_{self.slot}"
 
+    def _player_status_keys(self) -> set[str]:
+        """Every player's status in this room. SlotLock players only matter until the others are done."""
+        from NetUtils import SlotType
+        return {f"_read_client_status_{self.team}_{slot}" for slot, info in self.slot_info.items()
+                if slot > 0 and info.type == SlotType.player and info.game != SLOTLOCK_GAME}
+
+    def _check_room_done(self, keys) -> None:
+        """Tells the app when every player has reached their goal (and, once, when they haven't yet)."""
+        if self.goal_keys.isdisjoint(keys) or any(k not in self.stored_data for k in self.goal_keys):
+            return
+        done = all(self.stored_data[k] == 30 for k in self.goal_keys)   # ClientStatus.CLIENT_GOAL
+        if done != self.room_done:
+            self.room_done = done
+            self.engine.emit({"type": "room_done", "room": self.room, "done": done})
+
     # ---- status
 
     def set_status(self, status: str, message: str = "") -> None:
@@ -569,7 +600,7 @@ class SlotContext(CommonContext):
         if self.slot is not None and self.slot in self.slot_info:
             game = self.slot_info[self.slot].game
         return {"type": "status", "id": self.sid, "status": self.status, "message": self.message,
-                "game": game, "slot_name": self.slot_name}
+                "game": game, "slot_name": self.slot_name, "online": self.slot is not None}
 
     # ---- tracker core
 
@@ -607,9 +638,23 @@ class SlotContext(CommonContext):
             self.set_notify(*self.deferred_keys)
         if self.area is not None and self.area.keys:
             self.set_notify(*self.area.keys)   # also fetches the current value
+        keys = [k for r in self.randomizers for k in r.keys]
+        if keys:
+            self.set_notify(*keys)
         self.logic_ready = True
-        self.set_status("tracking", "")
+        # Values that came with an earlier connection aren't sent again, and this is a new rebuild
+        self._deferred_changed([k for k in self.deferred_keys if k in self.stored_data])
+        for k, v in list(self.stored_data.items()):
+            self._area_value(k, v)
+        self.values_deadline = time.monotonic() + 5
         self.watcher_event.set()
+
+    def _values_pending(self) -> float:
+        """Seconds to keep waiting for the room's stored values (found entrances, hints...), which arrive just after
+        connecting: a list made without them is wrong, e.g. every found entrance would show as a new one."""
+        wanted = {*self.deferred_keys, *(self.area.keys if self.area is not None else ()),
+                  *(k for r in self.randomizers for k in r.keys), self._hint_key}
+        return 0 if all(k in self.stored_data for k in wanted) else max(0, self.values_deadline - time.monotonic())
 
     def _init_core(self, game: str, slot_name: str, slot_data: dict) -> None:
         """Worker thread."""
@@ -741,12 +786,17 @@ class SlotContext(CommonContext):
             keys = [keys] if isinstance(keys, str) else list(keys)
             self.deferred_keys = [k.format(player=self.slot, team=self.team) for k in keys]
             self.deferred_callback = callback
+        from . import randomizers
+        self.randomizers = randomizers.make(game, world, core, self.team, self.slot, bool(self.deferred_keys), leads_to)
         self.core = core
 
     def _area_value(self, key: str, value) -> None:
         area = self.area
         if area is not None and key in area.keys and area.on_value(key, value):
             self.watcher_event.set()
+        for r in self.randomizers:
+            if key in r.keys and r.on_value(value):
+                self.watcher_event.set()
 
     def _deferred_changed(self, keys: list[str]) -> None:
         if not keys or not self.deferred_callback or not self.logic_ready:
@@ -770,6 +820,12 @@ class SlotContext(CommonContext):
             self.watcher_event.clear()
             if not self.logic_ready or self.core is None or self.slot is None:
                 continue
+            pending = self._values_pending()
+            if pending > 0:
+                asyncio.get_running_loop().call_later(min(pending, 0.25), self.watcher_event.set)
+                continue
+            if self.status == "generating":
+                self.set_status("tracking", "")
             try:
                 await self.update()
             except Exception as e:
@@ -896,6 +952,7 @@ class SlotContext(CommonContext):
     def _snapshot(self, inputs: dict) -> dict:
         """Worker thread: run the logic sweep and describe every missing location."""
         from BaseClasses import LocationProgressType
+        from . import randomizers
         core = self.core
         ret = self._sweep(inputs)
 
@@ -1020,6 +1077,7 @@ class SlotContext(CommonContext):
             "errors": errors,
             "warning": self.warning,
             "area": inputs["area"],
+            "randomizers": randomizers.payload(self.randomizers, ret.state),
             "uncertain_note": self.uncertain_note,   # why "uncertain" checks' logic can't be known   # games with an area adapter: {state, name, locations, detail}
         }
 
@@ -1179,7 +1237,7 @@ class SlotContext(CommonContext):
                     self.last_attempt = now
                     log.info(f"[{self.slot_name}] Retrying connection to {self.requested_server}")
                     self.set_status("connecting", "")
-                    self.server_task = asyncio.create_task(server_loop(self, self.requested_server),
+                    self.server_task = asyncio.create_task(server_loop(self, room_address(self.requested_server)),
                                                            name=f"server loop {self.sid}")
             except Exception:
                 log.error(traceback.format_exc())
@@ -1254,7 +1312,7 @@ class LockWatcher(CommonContext):
     want_slot_data = True
 
     def __init__(self, engine: "Engine", room: str, server: str, slot_name: str, password: Optional[str]):
-        super().__init__(server, password or None)
+        super().__init__(room_address(server), password or None)
         self.engine = engine
         self.room = room
         self.auth = slot_name
@@ -1298,7 +1356,7 @@ class ProbeContext(CommonContext):
     want_slot_data = False
 
     def __init__(self, server: str, slot_name: str, password: Optional[str]):
-        super().__init__(server, password or None)
+        super().__init__(room_address(server), password or None)
         self.auth = slot_name
         self.result: asyncio.Future = asyncio.get_running_loop().create_future()
 
@@ -1577,18 +1635,96 @@ class Engine:
                 and ("Tracker" in (args.get("tags") or []) or "stopped tracking" in text):
             return  # our own tracker connections coming and going
 
+        message = {"type": "feed", "room": room, "time": time.time(), **self.feed_message(ctx, args, own_slots)}
+        self.feed.setdefault(room, deque(maxlen=400)).append(message)
+        self.emit(message)
+
+    @staticmethod
+    def feed_message(ctx: "SlotContext", args: dict, own_slots: frozenset) -> dict:
+        """A PrintJSON packet as the app shows it. "key" is the same for the same thing happening, however it's learned."""
+        kind, data, item = args.get("type", ""), args.get("data") or [], args.get("item")
         players = {int(p["text"]) for p in data if p.get("type") == "player_id" and str(p.get("text", "")).isdigit()}
         for field in ("receiving", "slot"):
             if isinstance(args.get(field), int):
                 players.add(args[field])
-        if isinstance(args.get("item"), (list, tuple)) and len(args["item"]) > 2:
-            players.add(int(args["item"][2]))
-        elif isinstance(args.get("item"), dict) and "player" in args["item"]:
-            players.add(int(args["item"]["player"]))
-        message = {"type": "feed", "room": room, "kind": kind or "Text", "time": time.time(),
-                   "segments": ctx._render(data, own_slots), "players": sorted(players)}
-        self.feed.setdefault(room, deque(maxlen=400)).append(message)
-        self.emit(message)
+        if isinstance(item, dict) and "player" in item:
+            item = [item.get("item"), item.get("location"), item["player"]]
+        out = {"kind": kind or "Text", "segments": ctx._render(data, own_slots)}
+        if isinstance(item, (list, tuple)) and len(item) > 2:
+            players.add(int(item[2]))
+            if kind in ("ItemSend", "Hint") and (item[1] or 0) > 0:   # not one the server made up: those have no location
+                out["key"] = f"{'h' if kind == 'Hint' else 'i'}/{ctx.room_seed}/{item[2]}/{item[1]}"
+        elif kind == "Goal" and isinstance(args.get("slot"), int):
+            out["key"] = f"g/{ctx.room_seed}/{args['slot']}"
+        out["players"] = sorted(players)
+        return out
+
+    # ---- what happened while the app wasn't connected
+
+    def _room_contexts(self, room: str) -> list["SlotContext"]:
+        return [c for c in self.slots.values() if c.room == room and c.slot is not None]
+
+    async def room_events(self, room: str) -> dict:
+        """Everything the room tells its tracked slots about the past: items they received (in order) and sent, hints,
+        and who has reached their goal. items: [receiver, item, location, finder, flags]; hints: NetUtils.Hint's order."""
+        contexts = self._room_contexts(room)
+        items, hints, goals = {}, {}, set()
+        for c in contexts:
+            for i in c.items_received:
+                if i.location > 0:
+                    items.setdefault((i.player, i.location), [c.slot, i.item, i.location, i.player, i.flags])
+            for h in c.stored_data.get(c._hint_key) or []:
+                hints[(h["finding_player"], h["location"])] = [
+                    h["receiving_player"], h["finding_player"], h["location"], h["item"], h["found"],
+                    h.get("entrance", ""), h.get("item_flags", 0), h.get("status", 0)]
+            goals |= {int(k.rsplit("_", 1)[1]) for k in c.goal_keys if c.stored_data.get(k) == 30}
+
+        async def sent(c: "SlotContext") -> None:
+            # What was at the places this slot has checked already (asking about those gives nothing away)
+            checked = [loc for loc in c.checked_locations if (c.slot, loc) not in items]
+            ask = [loc for loc in checked if loc not in c.locations_info]
+            if ask:
+                await c.send_msgs([{"cmd": "LocationScouts", "locations": ask, "create_as_hint": 0}])
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and any(loc not in c.locations_info for loc in ask):
+                    await asyncio.sleep(0.1)
+            for loc in checked:
+                i = c.locations_info.get(loc)
+                if i is not None:
+                    items[(c.slot, loc)] = [i.player, i.item, loc, c.slot, i.flags]
+        await asyncio.gather(*(sent(c) for c in contexts))
+        return {"seed": next((c.room_seed for c in contexts), ""), "items": list(items.values()),
+                "hints": list(hints.values()), "goals": sorted(goals)}
+
+    def render_events(self, room: str, items: list, hints: list, goals: list) -> list[dict]:
+        """The feed messages the server sent when these things happened (see room_events)."""
+        from NetUtils import Hint, HintStatus, NetworkItem, add_json_item, add_json_location, add_json_text
+        contexts = self._room_contexts(room)
+        if not contexts:
+            return []
+        own = frozenset(c.slot for c in contexts)
+        packets = []
+        for h in hints:
+            packets.append(Hint(*h[:7], HintStatus(h[7] if len(h) > 7 else 0)).as_network_message())
+        for receiver, item, location, finder, flags in items:
+            parts = []
+            add_json_text(parts, finder, type="player_id")
+            add_json_text(parts, " found their " if finder == receiver else " sent ")
+            add_json_item(parts, item, receiver, flags)
+            if finder != receiver:
+                add_json_text(parts, " to ")
+                add_json_text(parts, receiver, type="player_id")
+            add_json_text(parts, " (")
+            add_json_location(parts, location, finder)
+            add_json_text(parts, ")")
+            packets.append({"type": "ItemSend", "data": parts, "receiving": receiver,
+                            "item": NetworkItem(item, location, finder, flags)})
+        for slot in goals:
+            parts = []
+            add_json_text(parts, slot, type="player_id")
+            add_json_text(parts, " has completed their goal.")
+            packets.append({"type": "Goal", "data": parts, "slot": slot})
+        return [self.feed_message(contexts[0], p, own) for p in packets]
 
     def hello(self) -> dict:
         return {"type": "hello", "engine": ENGINE_VERSION, "ut": ut_version(), "ap": Utils.__version__}
@@ -1697,6 +1833,12 @@ class Engine:
             except EngineError as e:
                 reply = {"names": [], "error": str(e)}
             await ws.send(json.dumps({"type": "item_names", "req": msg.get("req"), **reply}))
+        elif cmd == "room_events":
+            events = await self.room_events(msg["room"])
+            await ws.send(json.dumps({"type": "room_events", "req": msg.get("req"), **events}, separators=(",", ":")))
+        elif cmd == "render_events":
+            messages = self.render_events(msg["room"], msg.get("items", []), msg.get("hints", []), msg.get("goals", []))
+            await ws.send(json.dumps({"type": "render_events", "req": msg.get("req"), "messages": messages}, separators=(",", ":")))
         elif cmd == "clear_feed":
             self.feed.pop(msg.get("room", ""), None)
         elif cmd == "ping":
@@ -1778,11 +1920,8 @@ class Engine:
                      f"(UT {ut_version() or 'not installed'}, AP {Utils.__version__})")
             self.spawn(self.watch_parent(), "parent watch")
             await self.stop_event.wait()
-        for sid in list(self.slots):
-            try:
-                await self.untrack(sid)
-            except Exception:
-                pass
+        # All at once: the app is waiting for us to finish
+        await asyncio.gather(*(self.untrack(sid) for sid in list(self.slots)), return_exceptions=True)
         self.executor.shutdown(wait=False, cancel_futures=True)
 
 
@@ -1811,6 +1950,8 @@ def main(*args: str) -> None:
     parser.add_argument("--parent", type=int, default=0, help="Exit when this process exits.")
     opts, _ = parser.parse_known_args(args)
     Utils.init_logging("APMultiTrackerEngine")
+    from . import compiled
+    compiled.finish()
     import settings
     settings.no_gui = True  # headless: a missing ROM/folder setting must fail, not open a hidden file dialog
     engine = Engine(opts.port, opts.token, opts.parent)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -12,14 +13,15 @@ namespace APMultiTracker;
 
 /// <summary>
 /// Finds box art for an Archipelago game name. Order: the user's pick → known name differences → Twitch's public
-/// box-art CDN by name (no login needed) → Twitch category search (only when signed in). Hits are cached on disk.
+/// box art images by name (no login needed) → a search with exactly that title (<see cref="ArtSearch"/>). Each game is
+/// looked up once: hits are remembered on disk, and misses for a week.
 /// All calls happen on the UI thread.
 /// </summary>
 public static class BoxArt
 {
     private const string Cdn = "https://static-cdn.jtvnw.net/ttv-boxart/";
-    private static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false })
-        { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient Http = ArtSearch.CreateHttp(redirects: false);
+    private const string Miss = "none:";   // + the day it wasn't found
     private static readonly string CachePath = Path.Combine(ConfigStore.Dir, "art-names.json");
     private static readonly Dictionary<string, Task<string?>> InFlight = new(StringComparer.OrdinalIgnoreCase);
     private static Dictionary<string, string>? _cache;
@@ -71,6 +73,7 @@ public static class BoxArt
         ["Resident Evil 2 Remake"] = "Resident Evil 2",
         ["Banjo-Tooie"] = "Banjo-Tooie",
         ["Super Mario 64"] = "Super Mario 64",
+        ["SM64: Spicy Mycena 64"] = "Super Mario 64",
         ["SM64 Romhack"] = "Super Mario 64",
         ["Diddy Kong Racing"] = "Diddy Kong Racing",
         ["Mega Man Battle Network 3"] = "Mega Man Battle Network 3",
@@ -89,7 +92,7 @@ public static class BoxArt
     {
         if (string.IsNullOrWhiteSpace(game)) return null;
         if (App.Config.ArtOverrides.TryGetValue(game, out var url) && url.Length > 0) return url;
-        return Cache.TryGetValue(game, out var hit) && hit.Length > 0 ? hit : null;
+        return Cache.TryGetValue(game, out var hit) && hit.Length > 0 && !hit.StartsWith(Miss) ? hit : null;
     }
 
     public static Task<string?> ResolveAsync(string game)
@@ -97,6 +100,9 @@ public static class BoxArt
         if (string.IsNullOrWhiteSpace(game)) return Task.FromResult<string?>(null);
         if (Known(game) is string known) return Task.FromResult<string?>(known);
         if (InFlight.TryGetValue(game, out var running)) return running;
+        if (Cache.TryGetValue(game, out var miss) && miss.StartsWith(Miss)
+            && DateTime.TryParse(miss[Miss.Length..], CultureInfo.InvariantCulture, out var day) && DateTime.Today - day < TimeSpan.FromDays(7))
+            return Task.FromResult<string?>(null);
         var task = LookupAsync(game);
         InFlight[game] = task;
         return task;
@@ -108,7 +114,7 @@ public static class BoxArt
         else App.Config.ArtOverrides[game] = url;
         App.SaveConfig();
         Changed?.Invoke(game);
-        if (url == null) _ = ResolveAsync(game);
+        if (url == null) { Cache.Remove(game); _ = ResolveAsync(game); }
     }
 
     private static async Task<string?> LookupAsync(string game)
@@ -116,19 +122,11 @@ public static class BoxArt
         try
         {
             foreach (var name in Candidates(game))
-            {
-                string url = Cdn + Uri.EscapeDataString(name) + "-{width}x{height}.jpg";
-                if (await ExistsAsync(url)) return Remember(game, url);
-            }
-            if (App.Twitch.IsSignedIn)
-            {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                var hits = await App.Twitch.SearchCategoriesAsync(Aliases.GetValueOrDefault(game, game), cts.Token);
-                var best = hits.FirstOrDefault(h => string.Equals(h.Name, game, StringComparison.OrdinalIgnoreCase))
-                           ?? hits.FirstOrDefault();
-                if (best != null && best.BoxArtUrl.Length > 0)
-                    return Remember(game, best.BoxArtUrl.Replace("52x72", "{width}x{height}"));
-            }
+                if (await ByNameAsync(name) is string url) return Remember(game, url);
+            string title = Aliases.GetValueOrDefault(game, game);
+            var hits = await ArtSearch.SearchAsync(title, CancellationToken.None);
+            if (hits.FirstOrDefault(h => ArtSearch.Key(h.Name) == ArtSearch.Key(title)) is { } exact) return Remember(game, exact.BoxArtUrl);
+            Remember(game, Miss + DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         }
         catch (Exception ex) { Log.Warn("art", $"Box art lookup failed for {game}: {ex.Message}"); }
         finally { InFlight.Remove(game); }
@@ -156,11 +154,12 @@ public static class BoxArt
     }
 
     /// <summary>The CDN answers 200 for a real category and redirects to a placeholder for unknown names.</summary>
-    private static async Task<bool> ExistsAsync(string templateUrl)
+    internal static async Task<string?> ByNameAsync(string name, CancellationToken ct = default)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Head, templateUrl.Replace("{width}x{height}", "52x72"));
-        using var resp = await Http.SendAsync(req);
-        return resp.StatusCode == HttpStatusCode.OK;
+        string url = Cdn + Uri.EscapeDataString(name) + "-{width}x{height}.jpg";
+        using var req = new HttpRequestMessage(HttpMethod.Head, url.Replace("{width}x{height}", "52x72"));
+        using var resp = await Http.SendAsync(req, ct);
+        return resp.StatusCode == HttpStatusCode.OK ? url : null;
     }
 
     private static string Remember(string game, string url)
@@ -172,7 +171,7 @@ public static class BoxArt
             File.WriteAllText(CachePath, JsonSerializer.Serialize(Cache));
         }
         catch { }
-        Changed?.Invoke(game);
+        if (!url.StartsWith(Miss)) Changed?.Invoke(game);
         return url;
     }
 

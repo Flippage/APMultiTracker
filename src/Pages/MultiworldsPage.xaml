@@ -21,7 +21,7 @@
             <TextBlock Text="Multiworlds" Style="{StaticResource H1}" VerticalAlignment="Center"/>
         </DockPanel>
         <TextBlock Grid.Row="1" Style="{StaticResource Sub}" FontSize="13.5" Margin="0,8,0,0" TextWrapping="Wrap"
-                   Text="Save each room you play in: its server and the slots you want to track. Activate one to show it. Multiworlds you've connected keep tracking in the background, so switching back is instant."/>
+                   Text="Save each room you play in: its server and the slots you want to track. Connected multiworlds keep tracking in the background, so switching is instant. Disconnected ones keep their last session to look back at."/>
 
         <ScrollViewer Grid.Row="2" Margin="0,16,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <ItemsControl x:Name="WorldList">
@@ -32,6 +32,11 @@
                             <StackPanel>
                                 <DockPanel>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Style="{StaticResource OutlineButton}" Height="36" Padding="16,0" FontSize="13"
+                                                Content="View" Visibility="{Binding ViewVis}" Margin="0,0,8,0"
+                                                Foreground="{StaticResource Text2Brush}"
+                                                CommandParameter="{Binding World}" Click="View_Click"
+                                                ToolTip="Look at its last session without connecting"/>
                                         <Button Style="{StaticResource AccentButton}" Height="36" Padding="16,0" FontSize="13"
                                                 Content="{Binding ActivateText}" Visibility="{Binding ActivateVis}" Margin="0,0,8,0"
                                                 CommandParameter="{Binding World}" Click="Activate_Click"
@@ -40,7 +45,7 @@
                                                 Content="Disconnect" Visibility="{Binding ConnectedVis}" Margin="0,0,8,0"
                                                 Foreground="{StaticResource Text2Brush}"
                                                 CommandParameter="{Binding World}" Click="Disconnect_Click"
-                                                ToolTip="Stop tracking this multiworld"/>
+                                                ToolTip="Stop tracking this multiworld (you can still look at its last session)"/>
                                         <Button Style="{StaticResource IconButton}" Tag="{StaticResource IconPencil}" ToolTip="Edit"
                                                 CommandParameter="{Binding World}" Click="Edit_Click"/>
                                         <Button Style="{StaticResource IconButton}" Tag="{StaticResource IconCopy}" ToolTip="Duplicate"
@@ -55,12 +60,17 @@
                                             <Border Visibility="{Binding ActiveVis}" CornerRadius="6" Padding="7,1,7,2" Margin="10,0,0,0"
                                                     VerticalAlignment="Center" Background="{StaticResource AccentDimBrush}"
                                                     BorderBrush="{StaticResource AccentLineBrush}" BorderThickness="1">
-                                                <TextBlock Text="ACTIVE" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/>
+                                                <TextBlock Text="{Binding ActiveText}" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/>
                                             </Border>
                                             <Border Visibility="{Binding BackgroundVis}" CornerRadius="6" Padding="7,1,7,2" Margin="10,0,0,0"
                                                     VerticalAlignment="Center" Background="{StaticResource InLogicDimBrush}"
                                                     ToolTip="Connected and tracking in the background">
                                                 <TextBlock Text="CONNECTED" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource InLogicBrush}"/>
+                                            </Border>
+                                            <Border Visibility="{Binding FinishedVis}" CornerRadius="6" Padding="7,1,7,2" Margin="10,0,0,0"
+                                                    VerticalAlignment="Center" Background="{StaticResource InLogicDimBrush}"
+                                                    ToolTip="Everyone has reached their goal, so it doesn't connect by itself any more">
+                                                <TextBlock Text="FINISHED" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource InLogicBrush}"/>
                                             </Border>
                                             <TextBlock Text="{Binding LiveText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource InLogicBrush}"
                                                        VerticalAlignment="Center" Margin="10,1,0,0"/>

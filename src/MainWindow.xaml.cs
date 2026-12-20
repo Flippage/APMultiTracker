@@ -36,6 +36,7 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => Native.StyleTitleBar(new WindowInteropHelper(this).Handle);
         Closing += OnClosing;
         Topmost = App.Config.AlwaysOnTop;
+        Loaded += (_, _) => _tracker.ApplyRandomizers();   // reopens the randomizers window if that's how it was left
 
         App.Engine.Changed += () => Dispatcher.InvokeAsync(UpdateEngineChip);
         App.Updater.Changed += () => Dispatcher.InvokeAsync(UpdateUpdateBadge);
@@ -170,6 +171,7 @@ public partial class MainWindow : Window
             EngineState.NoTracker => ("Universal Tracker missing", "Open Settings", BadDot),
             EngineState.NotInstalled => ("Engine not installed", "Open Settings", WarnDot),
             EngineState.Error => ("Engine error", "Open Settings", BadDot),
+            _ when App.Tracker.Live.Count == 0 => ("Engine off", "Starts when you connect", OffDot),
             _ => ("Engine stopped", "Click to open Settings", OffDot),
         };
         if (App.DemoMode && e.State != EngineState.Running) (title, sub, dot) = ("Engine running", "UT v0.3.4 · AP 0.6.7", GoodDot);
@@ -389,9 +391,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(game)) return;
         _artGame = game;
         ArtTitle.Text = "Box art for " + game;
-        ArtSub.Text = App.Twitch.IsSignedIn
-            ? "Search Twitch and pick the right game. Your choice is remembered for this game."
-            : "Connect Twitch in Settings to search for box art. Until then, art is matched by name automatically.";
+        ArtSub.Text = "Search for the right game. Your choice is remembered for this game.";
         var known = BoxArt.Known(game);
         ArtPicker.SetSelected(known == null ? null : new CategoryRef { Name = game, BoxArtUrl = known });
         ArtPicker.SelectionChanged -= ArtPicked;
@@ -607,6 +607,49 @@ public partial class MainWindow : Window
             throw new InvalidOperationException($"The focus ring is {b.ActualWidth:0}x{b.ActualHeight:0} with radius {b.CornerRadius.TopLeft}, not a pill.");
     }
 
+    /// <summary>Self-test: the randomizers panel fills in docked and in its own window, and switches tabs.</summary>
+    private async Task SelfTestRandomizersAsync()
+    {
+        App.Tracker.SetFocus(App.Tracker.Slots[1]);
+        App.Config.ShowRandomizers = true;
+        foreach (bool detached in new[] { false, true })
+        {
+            App.Config.RandomizersDetached = detached;
+            _tracker.ApplyRandomizers();
+            UpdateLayout();
+            await Task.Delay(150);
+            if ((_tracker.RandoWindow != null) != detached)
+                throw new InvalidOperationException($"Randomizers window open: {!detached}, expected {detached}.");
+            var panel = _tracker.RandoPanel;
+            if (panel.TabCount != 2) throw new InvalidOperationException($"The randomizers panel has {panel.TabCount} tabs, expected 2.");
+            foreach (var (tab, pivot, missing, want) in new[] { ("entrances", false, false, 4), ("entrances", false, true, 7),
+                                                                ("entrances", true, false, 2), ("demo", false, false, 2) })
+            {
+                App.Config.RandomizerTab = tab; App.Config.RandomizerPivot = pivot; App.Config.RandomizerShowMissing = missing;
+                panel.Refresh();
+                if (panel.RowCount != want)
+                    throw new InvalidOperationException($"Randomizers {tab} (pivot {pivot}, missing {missing}): {panel.RowCount} rows, expected {want}.");
+            }
+            App.Config.RandomizerTab = "entrances"; App.Config.RandomizerShowMissing = true;
+            var groups = App.Tracker.Slots[1].Randomizers[0].Rows.GroupBy(r => r.Group).ToList();
+            foreach (bool az in new[] { true, false })
+            {
+                App.Config.RandomizerAlphabetical = az;
+                panel.Refresh();
+                var want = groups.SelectMany(g => az ? g.OrderBy(r => r.Label, NaturalComparer.Instance) : g.AsEnumerable()).Select(r => r.Label);
+                if (!panel.Listed.SequenceEqual(want))
+                    throw new InvalidOperationException($"Randomizers (A-Z {az}) are listed as: {string.Join(", ", panel.Listed)}.");
+            }
+            panel.UpdateLayout();
+            AssertNoOvals(panel, "randomizers");
+        }
+        App.Config.ShowRandomizers = App.Config.RandomizersDetached = App.Config.RandomizerPivot = App.Config.RandomizerShowMissing = false;
+        App.Config.RandomizerTab = "entrances";
+        _tracker.ApplyRandomizers();
+        if (_tracker.RandoWindow != null) throw new InvalidOperationException("Hiding the randomizers left their window open.");
+        App.Tracker.SetFocus(null);
+    }
+
     public async Task SelfTestAsync()
     {
         // Opening the Feed with a game focused: that game's slot is the one you chat as.
@@ -650,6 +693,7 @@ public partial class MainWindow : Window
         App.Config.FeedDock = "Right";
         _tracker.ApplyFeedDock();
         UpdateLayout();
+        await SelfTestRandomizersAsync();
         foreach (var nav in new[] { NavMultiworlds, NavSettings, NavFeed, NavTracker })
         {
             nav.IsChecked = true;
@@ -729,6 +773,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         RememberWindowPlacement();
+        _tracker.RandoWindow?.RememberPlacement();
         if (App.IsExiting) return;
         e.Cancel = true;
         Dispatcher.InvokeAsync(App.Current.ExitApp);

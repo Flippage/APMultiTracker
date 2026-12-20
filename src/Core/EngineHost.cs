@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -194,7 +195,7 @@ public sealed class EngineHost
                 if (entry != null)
                 {
                     using var doc = JsonDocument.Parse(entry.Open());
-                    return doc.RootElement.GetProperty("world_version").GetString();
+                    return ManifestVersion(doc);
                 }
             }
             catch { }
@@ -206,12 +207,16 @@ public sealed class EngineHost
             try
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(folder));
-                return doc.RootElement.GetProperty("world_version").GetString();
+                return ManifestVersion(doc);
             }
             catch { }
         }
         return null;
     }
+
+    /// <summary>Since 0.4.28 world_version only sets the loading order (see compiled.py in the engine).</summary>
+    private static string? ManifestVersion(JsonDocument manifest) =>
+        manifest.RootElement.TryGetProperty("engine_version", out var v) ? v.GetString() : manifest.RootElement.GetProperty("world_version").GetString();
 
     private static string ReadBundledVersion()
     {
@@ -221,7 +226,7 @@ public sealed class EngineHost
             if (s == null) return "0.0.0";
             using var zip = new ZipArchive(s, ZipArchiveMode.Read);
             using var doc = JsonDocument.Parse(zip.GetEntry("apmultitracker/archipelago.json")!.Open());
-            return doc.RootElement.GetProperty("world_version").GetString() ?? "0.0.0";
+            return ManifestVersion(doc) ?? "0.0.0";
         }
         catch { return "0.0.0"; }
     }
@@ -263,6 +268,12 @@ public sealed class EngineHost
 
     // ------------------------------------------------------------------ lifetime
 
+    /// <summary>It isn't started with the app when no multiworld is connected, so whatever needs it calls this.</summary>
+    public void StartIfStopped()
+    {
+        if (!App.DemoMode && !Client.IsConnected && State is EngineState.Stopped or EngineState.Error) _ = StartAsync();
+    }
+
     /// <summary>Connect to an engine already on the port, or launch one through Archipelago and wait for it.</summary>
     public async Task StartAsync()
     {
@@ -273,7 +284,7 @@ public sealed class EngineHost
         int port = App.Config.EnginePort;
         Set(EngineState.Starting, "Connecting to the engine\u2026");
 
-        if (await Client.ConnectAsync(port, _token, cts.Token)) { OnConnected(); return; }
+        if (IsListening(port) && await Client.ConnectAsync(port, _token, cts.Token)) { OnConnected(); return; }
 
         Detect();
         if (State is EngineState.NoArchipelago or EngineState.NoTracker or EngineState.NotInstalled) return;
@@ -295,9 +306,9 @@ public sealed class EngineHost
         var deadline = DateTime.UtcNow.AddSeconds(150);
         while (DateTime.UtcNow < deadline && !cts.IsCancellationRequested)
         {
-            await Task.Delay(700);
+            await Task.Delay(150);
             if (cts.IsCancellationRequested) return;
-            if (await Client.ConnectAsync(port, _token, cts.Token)) { OnConnected(); return; }
+            if (IsListening(port) && await Client.ConnectAsync(port, _token, cts.Token)) { OnConnected(); return; }
             if (_process is { HasExited: true })
             {
                 Set(EngineState.Error, "The engine closed while starting. Check the engine log (Settings \u2192 Open engine logs).");
@@ -305,6 +316,13 @@ public sealed class EngineHost
             }
         }
         if (!cts.IsCancellationRequested) Set(EngineState.Error, "The engine didn't start in time. Check the engine log in Settings.");
+    }
+
+    /// <summary>Is anything on this port? Connecting to find out takes Windows 2 seconds when there isn't.</summary>
+    private static bool IsListening(int port)
+    {
+        try { return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port); }
+        catch { return true; }
     }
 
     private Process Launch(string dir, int port)
@@ -392,7 +410,7 @@ public sealed class EngineHost
     public void KillNow()
     {
         _wantRunning = false;
-        try { Client.ShutdownAsync().Wait(500); } catch { }
+        try { Task.Run(Client.ShutdownAsync).Wait(500); } catch { }
         try { if (_process is { HasExited: false } p && !p.WaitForExit(1500)) p.Kill(entireProcessTree: true); } catch { }
     }
 

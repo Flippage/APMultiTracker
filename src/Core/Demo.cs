@@ -35,8 +35,73 @@ public static class Demo
                     "Library: Consolation", "Military Fortress: Bomber chest", "Varndagroth Tower (Left): Elevator chest" }, 180, 72),
     };
 
+    /// <summary>Check shots of the randomizers panel from recorded engine snapshots (JSON files, separated by ';').</summary>
+    private static readonly List<JsonObject> Recorded =
+        (Environment.GetEnvironmentVariable("APMT_SHOT_RANDO") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
+        .SelectMany(p => JsonNode.Parse(File.ReadAllText(p))!.AsArray().OfType<JsonObject>()).ToList();
+
+    private static async Task RandomizerShotsAsync(MainWindow w, Func<Window, string, Task> shot)
+    {
+        var c = App.Config;
+        var t = w.TrackerView;
+        foreach (var m in Recorded) App.Tracker.Find(m["id"]!.GetValue<string>())!.ApplySnapshot(m);
+        SlotView first = App.Tracker.Slots[0], last = App.Tracker.Slots.Last();
+        async Task Show(string name, SlotView slot, string tab = "entrances", bool pivot = false, bool missing = false,
+                        bool detached = false, bool feed = false, bool main = false)
+        {
+            c.ShowRandomizers = true; c.RandomizersDetached = detached; c.ShowFeedInTracker = feed;
+            c.RandomizerTab = tab; c.RandomizerPivot = pivot; c.RandomizerShowMissing = missing;
+            App.Tracker.SetFocus(slot);
+            t.ApplyFeedDock();
+            t.ApplyRandomizers();
+            t.RandoPanel.Refresh();
+            await shot(detached && !main ? t.RandoWindow! : w, name);
+        }
+        w.GoToTracker();
+        App.Tracker.RaiseChanged(null);
+        await Task.Delay(2500);   // box art
+        await Show("docked", first);
+        c.RandomizerAlphabetical = true;
+        await Show("docked-az", first);
+        c.RandomizerAlphabetical = false;
+        await Show("docked-swapped", first, pivot: true);
+        await Show("docked-missing", last, missing: true);
+        await Show("docked-wild", last, "wild");
+        await Show("docked-with-feed", first, feed: true);
+        await Show("detached-main", first, detached: true, main: true);
+        await Show("detached", first, detached: true);
+        await Show("detached-wild", last, "wild", detached: true);
+        await Show("detached-wild-swapped", last, "wild", pivot: true, detached: true);
+        w.Width = 1100; w.Height = 760;
+        await Show("small", first);
+        w.Width = 1400; w.Height = 940;
+        // Part-way through the game, the moment after walking through one more entrance
+        JsonObject Partial(int found)
+        {
+            var m = Recorded[0].DeepClone().AsObject();
+            int n = 0;
+            foreach (var r in m["randomizers"]![0]!["rows"]!.AsArray())
+                if (r!["state"]!.GetValue<string>() == "found" && n++ % 3 != 0 && n > found) { r["to"] = new JsonArray(); r["state"] = "unknown"; }
+            m["randomizers"]![0]!["found"] = m["randomizers"]![0]!["rows"]!.AsArray().Count(r => r!["state"]!.GetValue<string>() == "found");
+            return m;
+        }
+        first.ApplySnapshot(Partial(4));
+        first.ApplySnapshot(Partial(5));
+        await Show("docked-new-discovery", first);
+    }
+
     public static AppConfig BuildConfig()
     {
+        if (Recorded.Count > 0)
+            return new AppConfig
+            {
+                Multiworlds =
+                {
+                    new Multiworld { Id = "demo", Name = "Randomizers preview", Server = "archipelago.gg:38281", Slots = Recorded.Select(m =>
+                        new SlotRef { Id = m["id"]!.GetValue<string>(), Name = m["slot_name"]!.GetValue<string>(), Game = m["game"]!.GetValue<string>() }).ToList() },
+                },
+                ActiveMultiworldId = "demo", ConnectedMultiworldIds = { "demo" },
+            };
         var mw = new Multiworld
         {
             Id = "demo",
@@ -127,6 +192,14 @@ public static class Demo
                     ? new JsonArray(new JsonObject { ["name"] = "Kokiri Forest -> Deku Tree", ["region"] = g.Regions[0] },
                                     new JsonObject { ["name"] = "Hyrule Field -> Lake Hylia", ["region"] = g.Regions[1], ["leads_to"] = "Water Temple" })
                     : new JsonArray(),
+                ["randomizers"] = g.Id != "d2" ? new JsonArray() : new JsonArray(
+                    new JsonObject { ["id"] = "entrances", ["name"] = "Entrances", ["from"] = "Entrance", ["to"] = "Leads to",
+                                     ["found"] = 1, ["total"] = 5, ["note"] = "", ["rows"] = new JsonArray(
+                        Rando("Deku Tree", g.Regions[0], "found", 0, "Water Temple"), Rando("Links House", g.Regions[0], "unknown", 0),
+                        Rando("Lake Hylia", g.Regions[1], "sign", 0, "Kakariko Village"), Rando("Lon Lon Ranch", g.Regions[1], "open", 0),
+                        Rando("Gerudo Valley", g.Regions[1], "unknown", 0)) },
+                    new JsonObject { ["id"] = "demo", ["name"] = "Example", ["from"] = "Place", ["to"] = "Was", ["found"] = 2, ["total"] = 5,
+                                     ["note"] = "", ["rows"] = new JsonArray(Rando("Grotto", "Field", "partial", 3, "Stalfos", "Wolfos")) }),
                 ["events"] = g.Id == "d1"
                     ? new JsonArray(new JsonObject { ["name"] = "Defeated_False_Knight", ["location"] = "Defeated_False_Knight" },
                                     new JsonObject { ["name"] = "Can_Stag", ["location"] = "Dirtmouth_Stag_Event" },
@@ -157,6 +230,10 @@ public static class Demo
         store.RaiseChanged(null);
         FeedDemo(store);
     }
+
+    private static JsonObject Rando(string from, string group, string state, int left, params string[] to) =>
+        new() { ["from"] = from, ["group"] = group, ["state"] = state, ["left"] = left,
+                ["to"] = new JsonArray(to.Select(t => (JsonNode)t).ToArray()) };
 
     private static JsonObject S(string text, string color = "") => new() { ["text"] = text, ["color"] = color };
 
@@ -195,7 +272,8 @@ public static class Demo
         w.Width = 1400; w.Height = 940;
         Feed(App.Tracker);
         await Task.Delay(2500);   // box art
-        async Task Shot(string name)
+        Task Shot(string name) => ShotOf(w, name);
+        async Task ShotOf(Window w, string name)
         {
             w.UpdateLayout();
             await Task.Delay(600);
@@ -210,6 +288,7 @@ public static class Demo
             using var f = File.Create(Path.Combine(dir, name + ".png"));
             enc.Save(f);
         }
+        if (Recorded.Count > 0) { await RandomizerShotsAsync(w, ShotOf); return; }
         if (Environment.GetEnvironmentVariable("APMT_SHOT_LOCKS") == "1")
         {
             // Check shots: a SlotLock player has locked Hollow Knight and Stardew Valley (the engine's "locks" message).
@@ -218,6 +297,17 @@ public static class Demo
         }
         w.GoToTracker();
         App.Tracker.SetFocus(null);
+        if (Environment.GetEnvironmentVariable("APMT_SHOT_VIEW") == "1")
+        {
+            App.Tracker.Disconnect(App.Tracker.Active!);
+            await Shot("view");
+            App.Tracker.Active!.Finished = true;
+            App.Tracker.RaiseChanged(null);
+            await Shot("view-finished");
+            w.NavMultiworlds.IsChecked = true;
+            await Shot("view-multiworlds");
+            return;
+        }
         await Shot("overview");
         w.TrackerView.SetOverviewGrouping(true);
         await Shot("overview-grouped");

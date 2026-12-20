@@ -10,10 +10,6 @@ namespace APMultiTracker;
 
 public partial class SettingsPage : UserControl
 {
-    private DeviceCode? _device;
-    private CancellationTokenSource? _loginCts;
-    private DateTime _deviceExpiry;
-    private readonly DispatcherTimer _countdown = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _loading;
 
     public SettingsPage()
@@ -21,8 +17,6 @@ public partial class SettingsPage : UserControl
         InitializeComponent();
         ConfigPathRun.Text = ConfigStore.Dir;
         VersionText.Text = $"APMultiTracker {App.VersionTag} \u00b7 bundled engine v{EngineHost.BundledEngineVersion}";
-        _countdown.Tick += (_, _) => UpdateCountdown();
-        App.Twitch.AuthChanged += () => Dispatcher.InvokeAsync(UpdateAccount);
         App.Engine.Changed += () => Dispatcher.InvokeAsync(UpdateEngine);
         App.Updater.Changed += () => Dispatcher.InvokeAsync(UpdateUpdates);
         IsVisibleChanged += (_, e) =>
@@ -30,11 +24,9 @@ public partial class SettingsPage : UserControl
             if (!(bool)e.NewValue) return;
             if (!App.DemoMode && !App.Engine.Client.IsConnected) App.Engine.Detect();
             UpdateEngine();
-            UpdateAccount();
             UpdateUpdates();
         };
         UpdateEngine();
-        UpdateAccount();
         UpdateUpdates();
     }
 
@@ -82,7 +74,7 @@ public partial class SettingsPage : UserControl
             EngineState.Running => ("Engine running", $"Universal Tracker {e.Client.UtVersion} \u00b7 Archipelago {e.Client.ApVersion}", "GoodBrush"),
             EngineState.Starting => ("Starting\u2026", e.Detail, "AccentBrush"),
             EngineState.Error => ("Engine error", e.Detail, "DangerBrush"),
-            EngineState.Stopped => ("Engine stopped", "Start it to track your games.", "SubBrush"),
+            EngineState.Stopped => ("Engine stopped", App.Tracker.Live.Count == 0 ? "It starts by itself when you connect a multiworld." : "Start it to track your games.", "SubBrush"),
             _ => ("Engine not ready", e.Detail, "WarnBrush"),
         };
         if (demo) sub = "Universal Tracker v0.3.4 \u00b7 Archipelago 0.6.7";
@@ -353,84 +345,9 @@ public partial class SettingsPage : UserControl
 
     private void PatchNotes_Click(object sender, RoutedEventArgs e) => ((MainWindow)Window.GetWindow(this)).OpenPatchNotes();
 
-    // ------------------------------------------------------------ twitch
-
-    private void UpdateAccount()
-    {
-        bool signedIn = App.Twitch.IsSignedIn;
-        SignedOutCard.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
-        SignedInCard.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
-        if (signedIn)
-        {
-            var t = App.Twitch.Tokens!;
-            ProfileName.Text = string.IsNullOrEmpty(t.DisplayName) ? t.Login : t.DisplayName;
-            Art.SetUrl(ProfileArt, string.IsNullOrEmpty(t.ProfileImageUrl) ? null : t.ProfileImageUrl);
-            StopDeviceFlow();
-        }
-    }
-
     private static void OpenUrl(string url)
     {
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
-    private async void Connect_Click(object sender, RoutedEventArgs e)
-    {
-        ShowLoginError(null);
-        ConnectBtn.IsEnabled = false;
-        try
-        {
-            _device = await App.Twitch.StartDeviceFlowAsync();
-            CodeChars.ItemsSource = Array.ConvertAll(_device.UserCode.ToCharArray(), ch => ch.ToString());
-            _deviceExpiry = DateTime.UtcNow.AddSeconds(_device.ExpiresIn);
-            DevicePanel.Visibility = Visibility.Visible;
-            ConnectBtn.Visibility = Visibility.Collapsed;
-            UpdateCountdown();
-            _countdown.Start();
-            OpenUrl(_device.VerificationUri);
-            _loginCts = new CancellationTokenSource();
-            bool ok = await App.Twitch.CompleteDeviceFlowAsync(_device, _loginCts.Token);
-            StopDeviceFlow();
-            if (ok) UpdateAccount();
-            else ShowLoginError("The code expired. Click Connect to get a new one.");
-        }
-        catch (OperationCanceledException) { StopDeviceFlow(); }
-        catch (Exception ex)
-        {
-            StopDeviceFlow();
-            ShowLoginError("Couldn't connect: " + ex.Message);
-        }
-    }
-
-    private void StopDeviceFlow()
-    {
-        _countdown.Stop();
-        _loginCts?.Cancel();
-        _loginCts = null;
-        DevicePanel.Visibility = Visibility.Collapsed;
-        ConnectBtn.Visibility = Visibility.Visible;
-        ConnectBtn.IsEnabled = true;
-    }
-
-    private void UpdateCountdown()
-    {
-        var left = _deviceExpiry - DateTime.UtcNow;
-        if (left < TimeSpan.Zero) left = TimeSpan.Zero;
-        WaitText.Text = $"Waiting for approval \u00b7 {(int)left.TotalMinutes}:{left.Seconds:00}";
-    }
-
-    private void OpenActivate_Click(object sender, RoutedEventArgs e) { if (_device != null) OpenUrl(_device.VerificationUri); }
-    private void CancelLogin_Click(object sender, RoutedEventArgs e) => StopDeviceFlow();
-
-    private async void Disconnect_Click(object sender, RoutedEventArgs e)
-    {
-        await App.Twitch.SignOutAsync();
-        UpdateAccount();
-    }
-
-    private void ShowLoginError(string? text)
-    {
-        LoginError.Text = text ?? "";
-        LoginError.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
-    }
 }

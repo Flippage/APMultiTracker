@@ -70,7 +70,7 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
         App.Tracker.FocusChanged += RefreshAll;
         App.Engine.Changed += () => Dispatcher.InvokeAsync(UpdateBanner);
         BoxArt.Changed += _ => { if (_shown != null) Art.SetUrl(FArt, _shown.ArtUrl); };
-        SizeChanged += (_, _) => { UpdateColumnsWidth(); UpdateCompact(); FitExplainHeight(); ClampFeedDock(); };
+        SizeChanged += (_, _) => { UpdateColumnsWidth(); UpdateCompact(); FitExplainHeight(); ClampFeedDock(); ClampRandoDock(); };
         MainContent.SizeChanged += (_, _) => { UpdateCompact(); UpdateTileWidth(); };
         Strip.SizeChanged += (_, _) => UpdateTileWidth();
         App.Tracker.Slots.CollectionChanged += (_, _) => UpdateTileWidth();
@@ -85,6 +85,9 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
             ApplyFeedDock();
         };
         ApplyFeedDock();
+        DockedRando.LayoutRequested += ApplyRandomizers;
+        DockRoot.SizeChanged += (_, _) => ClampFeedDock();
+        ApplyRandomizers();
 
         _syncing = true;
         GroupToggle.IsChecked = App.Config.GroupByRegion;
@@ -131,7 +134,7 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
         RefreshAllBtn.IsEnabled = hasGames;
         EmptyTitle.Text = mw == null ? "Nothing to track yet" : "This multiworld has no slots";
         EmptySub.Text = mw == null
-            ? "Add your multiworld's server and slot names, then activate it to track every game here."
+            ? "Add your multiworld's server and slot names, then connect it to track every game here."
             : "Edit it on Multiworlds and add the slot names you want to track.";
 
         var focused = store.Focused;
@@ -707,6 +710,7 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
         }
         DockedFeed.SetDockPosition(right ? "Right" : "Bottom");
         ClampFeedDock();
+        ClampRandoDock();
         UpdateSideLayout();
 
         var accent = (Brush)FindResource("AccentBrush");
@@ -716,6 +720,65 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
         FeedBtnIcon.Stroke = on ? accent : normal;
         FeedBtnText.Foreground = on ? accent : normal;
         FeedBtn.ToolTip = on ? "Hide the feed" : "Show the feed next to the tracker";
+    }
+
+    // ------------------------------------------------------------------ randomizers: docked on the right, or in a window
+
+    private RandomizerWindow? _randoWindow;
+
+    private void RandoBtn_Click(object sender, RoutedEventArgs e)
+    {
+        App.Config.ShowRandomizers = !App.Config.ShowRandomizers;
+        App.SaveConfig();
+        ApplyRandomizers();
+    }
+
+    /// <summary>Puts the randomizers panel where the config says: hidden, docked, or in its own window.</summary>
+    public void ApplyRandomizers()
+    {
+        bool on = App.Config.ShowRandomizers, detached = on && App.Config.RandomizersDetached, docked = on && !detached;
+        RandoDock.Visibility = RandoSplit.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
+        RandoCol.MinWidth = docked ? 280 : 0;
+        RandoCol.Width = new GridLength(docked ? App.Config.RandomizerDockWidth : 0);
+        ClampRandoDock();
+
+        // At startup the main window has to be up first; it calls this again once it is.
+        if (detached && _randoWindow == null && App.Current.MainWindow is { IsLoaded: true })
+        {
+            _randoWindow = new RandomizerWindow();
+            _randoWindow.Panel.LayoutRequested += ApplyRandomizers;
+            _randoWindow.Closed += (_, _) =>
+            {
+                if (_randoWindow == null) return;   // closed from here
+                _randoWindow = null;
+                if (!App.IsExiting) ApplyRandomizers();
+            };
+            _randoWindow.Show();
+        }
+        else if (!detached && _randoWindow is { } w) { _randoWindow = null; w.CloseQuietly(); }
+        if (_randoWindow != null) _randoWindow.Topmost = App.Config.RandomizersOnTop;
+
+        RandoBtn.Background = on ? (Brush)FindResource("AccentDimBrush") : Brushes.Transparent;
+        RandoBtn.BorderBrush = (Brush)FindResource(on ? "AccentLineBrush" : "LineBrush");
+        RandoBtnIcon.Stroke = RandoBtnText.Foreground = (Brush)FindResource(on ? "AccentBrush" : "Text2Brush");
+        RandoBtn.ToolTip = on ? "Hide the randomizers" : "Randomizers: see what you've discovered, e.g. where each entrance leads";
+    }
+
+    internal RandomizerWindow? RandoWindow => _randoWindow;
+    internal RandomizerPanel RandoPanel => _randoWindow?.Panel ?? DockedRando;
+
+    /// <summary>The docked panel leaves the tracker (and a feed on its right) a usable width.</summary>
+    private void ClampRandoDock()
+    {
+        if (ActualWidth <= 0) return;
+        bool feedRight = App.Config.ShowFeedInTracker && App.Config.FeedDock != "Bottom";
+        RandoCol.MaxWidth = Math.Max(280, ActualWidth - (feedRight ? 720 : 480));
+    }
+
+    private void RandoSplit_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        App.Config.RandomizerDockWidth = Math.Round(RandoCol.ActualWidth);
+        App.SaveConfig();
     }
 
     // ------------------------------------------------------------------ Items / Hints column next to a bottom feed
@@ -844,6 +907,7 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
         ViewToggles.MaxWidth = narrow ? 250 : double.PositiveInfinity;
         foreach (var t in new FrameworkElement[] { GroupToggle, ItemsToggle, HintsToggle, ExplainToggle })
             t.Margin = narrow ? new Thickness(14, 2, 0, 2) : new Thickness(t == GroupToggle ? 0 : 18, 0, 0, 0);
+        RandoBtnText.Visibility = w > 0 && w < 740 ? Visibility.Collapsed : Visibility.Visible;
         FeedBtnText.Visibility = w > 0 && w < 700 ? Visibility.Collapsed : Visibility.Visible;
         FArtBox.Visibility = compact || (w > 0 && w < 640) ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -903,7 +967,20 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
     {
         var e = App.Engine;
         string? title = null, text = null, button = "Open Settings";
-        if (App.DemoMode || App.Tracker.Active == null) { }
+        bool viewing = App.Tracker.IsViewing;
+        Banner.SetResourceReference(Border.BackgroundProperty, viewing ? "CardBrush" : "WarnBgBrush");
+        Banner.SetResourceReference(Border.BorderBrushProperty, viewing ? "LineBrush" : "WarnLineBrush");
+        BannerTitle.SetResourceReference(TextBlock.ForegroundProperty, viewing ? "TextBrush" : "WarnTextBrush");
+        BannerText.SetResourceReference(TextBlock.ForegroundProperty, viewing ? "Text2Brush" : "WarnTextBrush");
+        if (viewing)
+        {
+            var seen = App.Tracker.Slots.Max(s => s.LastSeen);
+            title = App.Tracker.Active!.Finished ? "Finished: everyone has reached their goal" : "Not connected";
+            text = seen is { } when ? $"This is how your games looked on {when:g}. Connect to see them live."
+                                    : "There's no last session to show. Connect to track these games.";
+            button = "Connect";
+        }
+        else if (App.DemoMode || App.Tracker.Active == null) { }
         else if (e.State == EngineState.NotInstalled)
         { title = "One more step"; text = "Install the tracker engine into Archipelago (copies one .apworld into custom_worlds)."; button = "Install engine"; }
         else if (e.State is EngineState.NoArchipelago or EngineState.NoTracker)
@@ -1548,7 +1625,8 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
 
     private async void BannerBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (App.Engine.State == EngineState.NotInstalled)
+        if (App.Tracker.IsViewing) App.Tracker.Activate(App.Tracker.Active);
+        else if (App.Engine.State == EngineState.NotInstalled)
         {
             BannerBtn.IsEnabled = false;
             try { await App.Engine.InstallEngineAsync(); await App.Engine.StartAsync(); }
@@ -1607,6 +1685,45 @@ public partial class TrackerPage : UserControl, INotifyPropertyChanged
         App.Tracker.SetFocus(null);
         UpdateLayout();
         SelfTestColumns();
+        SelfTestDisconnect();
+    }
+
+    /// <summary>Self-test: disconnecting keeps the last session on screen, connecting goes live with it, and a room where
+    /// everyone has goaled disconnects by itself.</summary>
+    private void SelfTestDisconnect()
+    {
+        var store = App.Tracker;
+        var mw = store.Active!;
+        int checks = store.Slots[0].Locations.Count;
+        void Viewing(string after)
+        {
+            UpdateLayout();
+            if (!store.IsViewing || store.IsConnected(mw)) throw new InvalidOperationException($"Still connected after {after}.");
+            if (Banner.Visibility != Visibility.Visible || (string)BannerBtn.Content != "Connect") throw new InvalidOperationException($"No Connect button after {after}.");
+            if (store.Slots[0].StatusText != "Last session" || store.Slots[0].Locations.Count != checks)
+                throw new InvalidOperationException($"The last session isn't shown after {after}.");
+        }
+        store.Disconnect(mw);
+        Viewing("disconnecting");
+        BannerBtn_Click(this, new RoutedEventArgs());
+        UpdateLayout();
+        if (store.IsViewing || Banner.Visibility == Visibility.Visible) throw new InvalidOperationException("Connect didn't connect.");
+        if (store.Slots[0].Locations.Count != checks) throw new InvalidOperationException("Connecting lost the last session.");
+
+        TrackerStore.FinishDelay = TimeSpan.Zero;
+        void Done(bool done) => store.ApplyRoomDone(new JsonObject { ["room"] = mw.Id, ["done"] = done });
+        Done(true);
+        if (store.IsViewing) throw new InvalidOperationException("Disconnected before the games' final state arrived.");
+        Demo.Feed(store);
+        Done(true);
+        Viewing("everyone goaled");
+        if (!mw.Finished) throw new InvalidOperationException("The multiworld isn't marked as finished.");
+        store.Activate(mw);
+        Demo.Feed(store);
+        Done(true);
+        if (store.IsViewing) throw new InvalidOperationException("A finished multiworld connected on purpose was disconnected.");
+        Done(false);
+        if (mw.Finished) throw new InvalidOperationException("A new game is still marked as finished.");
     }
 
     /// <summary>Self-test: dragging a column moves it and is remembered; locked games stay after unlocked ones;

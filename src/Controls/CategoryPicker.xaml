@@ -6,8 +6,10 @@
         <DataTemplate x:Key="ResultTemplate" DataType="{x:Type local:CategoryRef}">
             <DockPanel>
                 <Border Width="39" Height="52" CornerRadius="4" local:Art.Url="{Binding BoxArtUrl}" DockPanel.Dock="Left"/>
-                <TextBlock Text="{Binding Name}" Margin="14,0,0,0" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold"
-                           TextWrapping="Wrap"/>
+                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="{StaticResource SubBrush}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
             </DockPanel>
         </DataTemplate>
     </UserControl.Resources>
@@ -27,7 +29,7 @@
         </Border>
 
         <Grid>
-            <TextBox x:Name="Query" Style="{StaticResource Field}" Padding="38,0,12,0" Tag="Search Twitch for box art…"
+            <TextBox x:Name="Query" Style="{StaticResource Field}" Padding="38,0,12,0" Tag="Search PC and console games…"
                      TextChanged="Query_TextChanged" PreviewKeyDown="Query_PreviewKeyDown" GotKeyboardFocus="Query_GotFocus"/>
             <Viewbox Width="18" Height="18" HorizontalAlignment="Left" Margin="14,0,0,0" IsHitTestVisible="False">
                 <Path Style="{StaticResource Icon}" Data="{StaticResource IconSearch}" Stroke="{StaticResource Text2Brush}"/>

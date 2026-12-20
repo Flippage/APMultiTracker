@@ -16,13 +16,7 @@ public partial class FeedPage : UserControl
     {
         var w = App.Tracker.ActiveLive;
         SubText.Text = w == null ? "No multiworld active"
-                     : $"{w.World.Name} · {w.World.Server} · {w.Feed.Count} message{(w.Feed.Count == 1 ? "" : "s")}";
-    }
-
-    private void Clear_Click(object sender, RoutedEventArgs e)
-    {
-        App.Tracker.ActiveLive?.Feed.Clear();
-        Panel.Rebuild();
+                     : $"{w.World.Name} · {w.World.Server} · {w.Feed.Count:N0} message{(w.Feed.Count == 1 ? "" : "s")}";
     }
 
     public string AsSlotName => Panel.AsSlotName;
