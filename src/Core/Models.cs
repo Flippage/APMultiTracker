@@ -93,6 +93,8 @@ public sealed class AppConfig
     /// <summary>Listed by what was found ("Hazy Maze Cave is at...") instead of by where.</summary>
     public bool RandomizerPivot { get; set; }
     public bool RandomizerShowMissing { get; set; }
+    /// <summary>List the entrances you can reach but haven't been through yet (where they lead stays hidden).</summary>
+    public bool RandomizerShowNew { get; set; } = true;
     /// <summary>A-Z under each heading, instead of the order the game's apworld lists them in.</summary>
     public bool RandomizerAlphabetical { get; set; }
 
@@ -135,6 +137,8 @@ public sealed class PendingUpdate
 {
     public string Version { get; set; } = "";
     public string ExePath { get; set; } = "";
+    /// <summary>Of the file at ExePath, checked again just before installing.</summary>
+    public string Sha256 { get; set; } = "";
 }
 
 /// <summary>A game found by the box art search. Detail: "Steam" or the console.</summary>

@@ -46,7 +46,7 @@ public sealed class FeedLog
         var early = Messages;
         Messages = new();
         _byKey.Clear();
-        Until = until;
+        if (until > Until || Until == null) Until = until;
         Merge(messages, save: false);
         Merge(early, save: false);
         loaded();
@@ -85,7 +85,14 @@ public sealed class FeedLog
 
     public bool Has(string key) => _byKey.ContainsKey(key);
 
-    public bool Add(FeedMessage m) => Merge(new[] { m }) > 0;
+    /// <summary>Added (false: already here). Replaced: it took the place of its "missed" copy.</summary>
+    public bool Add(FeedMessage m, out bool replaced)
+    {
+        int before = Messages.Count;
+        bool added = Merge(new[] { m }) > 0;
+        replaced = added && Messages.Count == before;
+        return added;
+    }
 
     /// <summary>Adds messages at their place in time, leaving out what's already here. Returns how many were new.</summary>
     public int Merge(IReadOnlyList<FeedMessage> messages, bool save = true)
@@ -135,12 +142,15 @@ public sealed class FeedLog
         static FeedMessage M(string text, DateTime time, string? key, bool missed = false) =>
             new("ItemSend", time, new[] { new FeedSegment(text, "") }, Array.Empty<int>()) { Key = key, Missed = missed };
         var log = new FeedLog("selftest", () => { });
-        log.Add(M("a", t, "1"));
-        log.Add(M("c", t.AddHours(2), "3"));
+        log.Add(M("a", t, "1"), out _);
+        log.Add(M("c", t.AddHours(2), "3"), out _);
         int added = log.Merge(new[] { M("a2", t.AddHours(1), "1", true), M("b", t.AddHours(1), "2", true), M("d", t.AddHours(1), "4", true) });
-        log.Add(M("D", t.AddHours(3), "4"));
+        bool isNew = log.Add(M("D", t.AddHours(3), "4"), out bool replaced);
         string got = string.Join(",", log.Messages.Select(m => m.Text));
-        if (added != 2 || got != "a,b,c,D") throw new InvalidOperationException($"Missed feed messages merged wrongly: {added}, {got}.");
+        if (added != 2 || got != "a,b,c,D" || !isNew || !replaced)
+            throw new InvalidOperationException($"Missed feed messages merged wrongly: {added}, {got}, {isNew}, {replaced}.");
+        log.Add(M("e", t.AddHours(4), "5"), out replaced);
+        if (replaced) throw new InvalidOperationException("A new feed message was taken for a replacement.");
     }
 
     /// <summary>No longer connected: anything after this is missed.</summary>

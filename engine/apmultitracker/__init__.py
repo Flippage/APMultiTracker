@@ -14,7 +14,7 @@ from settings import Group
 from worlds.AutoWorld import World
 from worlds.LauncherComponents import Component, Type, components, icon_paths
 
-ENGINE_VERSION = "0.4.30"
+ENGINE_VERSION = "0.4.31"
 COMPONENT_NAME = "APMultiTracker Engine"
 
 if COMPONENT_NAME in sys.argv:   # not when Archipelago is doing something else

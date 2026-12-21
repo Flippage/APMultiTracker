@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.13.1
+
+Fixes from a full code review (engine v0.4.31):
+
+- Chat, hiding checks and closing no longer wait while the tracker catches up on a room, explains a check or finds slots.
+- A hint you missed while away is no longer listed twice once its location is checked.
+- The engine closes the moment the app does, even if the app crashes or a logic build is still running.
+- A game that's in its room but can't build its logic (e.g. a missing YAML) no longer makes the tracker wake the room
+  on archipelago.gg every 45 seconds.
+- Hidden wild encounters count towards **Hidden (N)**, and **Unhide all** shows for them.
+- The temporary copies of YAMLs made while building logic are deleted afterwards.
+- Updates are only used when they match GitHub's checksum, and are checked again just before installing.
+- Randomizers: **New** (on by default) lists the entrances you can reach but haven't been through yet, with **???**
+  where they lead until you go through them. **Not found** still lists everything else as well.
+- Smaller fixes: SlotLock's own join and leave lines no longer show in the feed, missed hints from a newer Archipelago
+  version no longer stop the rest from being added, and box art lookups are saved safely.
+
 ## v0.13.0
 
 - New: the **Randomizers** panel (engine v0.4.30). The new button in the Tracker's header lists what your game's

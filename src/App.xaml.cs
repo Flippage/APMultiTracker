@@ -243,6 +243,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (!DemoMode) Engine?.KillNow();   // e.g. Windows signing out, which skips the window's own closing
         _mutex?.Dispose();
         base.OnExit(e);
     }

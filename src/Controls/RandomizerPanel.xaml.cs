@@ -15,7 +15,7 @@ public sealed record RandoRow(string Left, string Right, string More, string Sta
     public string? Tip => State switch
     {
         "sign" => "A sign has shown where this leads, but you haven't been through it yet",
-        "open" => "You can get here now, but haven't found out what it is yet",
+        "open" => "You can get here now. Where it leads stays hidden until you go through it",
         _ => null,
     };
 }
@@ -97,12 +97,18 @@ public partial class RandomizerPanel : UserControl
             tab.IsChecked = l == current;
         }
         MissingToggle.IsChecked = App.Config.RandomizerShowMissing;
+        NewToggle.IsChecked = App.Config.RandomizerShowNew;
+        int open = current?.Rows.Count(r => r.State == "open") ?? 0;
+        NewToggle.Content = open > 0 ? $"New ({open})" : "New";
         _syncing = false;
 
         bool table = current is { Note.Length: 0 };
         bool pivot = App.Config.RandomizerPivot;
         Tools.Visibility = Titles.Visibility = List.Visibility = table ? Visibility.Visible : Visibility.Collapsed;
         MissingToggle.Visibility = pivot ? Visibility.Collapsed : Visibility.Visible;   // unknowns have no answer to look up
+        // Only entrances can be reachable but not yet found
+        NewToggle.Visibility = !pivot && (current?.Id == "entrances" || open > 0) ? Visibility.Visible : Visibility.Collapsed;
+        ((FrameworkElement)NewToggle.Parent).Visibility = pivot ? Visibility.Collapsed : Visibility.Visible;
         string left = (pivot ? current?.To : current?.From) ?? "", right = (pivot ? current?.From : current?.To) ?? "";
         bool az = App.Config.RandomizerAlphabetical;
         LeftTitle.Content = pivot ? left : $"{left} · {(az ? "A–Z" : "Game order")}";
@@ -112,7 +118,7 @@ public partial class RandomizerPanel : UserControl
         RightTitle.ToolTip = "Swap the columns, to look things up the other way round";
 
         string search = Search.Text.Trim();
-        var rows = table ? Build(current!, pivot, App.Config.RandomizerShowMissing, az, search) : new List<RandoRow>();
+        var rows = table ? Build(current!, pivot, App.Config.RandomizerShowMissing, App.Config.RandomizerShowNew, az, search) : new List<RandoRow>();
         if (!rows.SequenceEqual(_rows)) ListSync.Sync(_rows, rows);
         Empty.Text = rows.Count > 0 ? ""
             : current is { Note.Length: > 0 } ? current.Note
@@ -124,7 +130,7 @@ public partial class RandomizerPanel : UserControl
             : "This game has no randomizers the tracker can follow.";
     }
 
-    private static List<RandoRow> Build(RandoList list, bool pivot, bool missing, bool az, string search)
+    private static List<RandoRow> Build(RandoList list, bool pivot, bool missing, bool showNew, bool az, string search)
     {
         bool Match(params string[] texts) =>
             search.Length == 0 || texts.Any(t => t.Contains(search, StringComparison.CurrentCultureIgnoreCase));
@@ -148,9 +154,9 @@ public partial class RandomizerPanel : UserControl
         {
             // The engine sends them in the order the apworld defines them, e.g. SM64's levels in level order
             var shown = (az ? group.OrderBy(e => e.Label, NaturalComparer.Instance) : group.AsEnumerable())
-                .Where(e => (missing || e.To.Count > 0) && Match(e.From, e.Group, string.Join(", ", e.To)))
+                .Where(e => (e.To.Count > 0 || missing || (showNew && e.State == "open")) && Match(e.From, e.Group, string.Join(", ", e.To)))
                 .Select(e => new RandoRow(e.Label,
-                    e.To.Count > 0 ? string.Join(", ", e.To) : e.State == "open" ? "Reachable" : "?",
+                    e.To.Count > 0 ? string.Join(", ", e.To) : e.State == "open" ? "???" : "?",
                     e.To.Count > 0 && e.Left > 0 ? $"  +{e.Left} more" : "", e.State, e.Fresh.Count > 0)).ToList();
             if (shown.Count == 0) continue;
             if (group.Key.Length > 0) rows.Add(new RandoRow(group.Key, "", "", "header", false));
@@ -168,10 +174,11 @@ public partial class RandomizerPanel : UserControl
         Refresh();
     }
 
-    private void Missing_Changed(object sender, RoutedEventArgs e)
+    private void Toggles_Changed(object sender, RoutedEventArgs e)
     {
         if (_syncing) return;
         App.Config.RandomizerShowMissing = MissingToggle.IsChecked == true;
+        App.Config.RandomizerShowNew = NewToggle.IsChecked == true;
         App.SaveConfig();
         Refresh();
     }
@@ -219,6 +226,7 @@ public partial class RandomizerPanel : UserControl
 
     /// <summary>Self-test.</summary>
     internal int RowCount => _rows.Count;
+    internal IReadOnlyList<RandoRow> Rows => _rows;
     internal IEnumerable<string> Listed => _rows.Where(r => r.State != "header").Select(r => r.Left);
     internal int TabCount => Tabs.Children.Count;
 }

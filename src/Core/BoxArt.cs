@@ -165,12 +165,14 @@ public static class BoxArt
     private static string Remember(string game, string url)
     {
         Cache[game] = url;
-        try
-        {
-            Directory.CreateDirectory(ConfigStore.Dir);
-            File.WriteAllText(CachePath, JsonSerializer.Serialize(Cache));
-        }
-        catch { }
+        if (!ConfigStore.ReadOnly)
+            try
+            {
+                Directory.CreateDirectory(ConfigStore.Dir);
+                File.WriteAllText(CachePath + ".tmp", JsonSerializer.Serialize(Cache));
+                File.Move(CachePath + ".tmp", CachePath, overwrite: true);
+            }
+            catch { }
         if (!url.StartsWith(Miss)) Changed?.Invoke(game);
         return url;
     }

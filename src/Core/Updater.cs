@@ -141,6 +141,11 @@ public sealed class Updater
 
             // Already downloaded on an earlier run?
             var p = _cfg.PendingUpdate;
+            if (p != null && p.Sha256.Length == 0)
+            {
+                _cfg.PendingUpdate = p = null;   // downloaded by v0.13.0, which didn't keep its checksum
+                App.SaveConfig();
+            }
             if (p != null && ParseTag(p.Version) == latest && File.Exists(p.ExePath))
             {
                 Set(UpdateState.Ready);
@@ -255,7 +260,9 @@ public sealed class Updater
                 string actual = Convert.ToHexString(sha.Hash!).ToLowerInvariant();
                 string? expected = _assetDigest?.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) == true
                     ? _assetDigest[7..].ToLowerInvariant() : null;
-                if (expected != null ? actual != expected : (_assetSize > 0 && new FileInfo(part).Length != _assetSize))
+                if (expected == null)
+                    throw new InvalidDataException("GitHub didn't give a checksum for this download, so it wasn't used.");
+                if (actual != expected)
                     throw new InvalidDataException("The download didn't match GitHub's checksum, so it was discarded.");
             }
 
@@ -275,9 +282,10 @@ public sealed class Updater
             }
 
             Log.Info("update", $"Downloaded and verified {LatestTag}");
+            string hash = await Task.Run(() => HashOf(exe));   // "Update now" runs this on the UI thread
             await UI(() =>
             {
-                _cfg.PendingUpdate = new PendingUpdate { Version = LatestTag, ExePath = exe };
+                _cfg.PendingUpdate = new PendingUpdate { Version = LatestTag, ExePath = exe, Sha256 = hash };
                 App.SaveConfig();
                 Progress = 1;
                 Set(UpdateState.Ready);
@@ -335,6 +343,22 @@ public sealed class Updater
         string? target = Environment.ProcessPath;
         if (p == null || !File.Exists(p.ExePath)) { error = "The downloaded update is missing. Check for updates again."; return false; }
         if (target == null) { error = "Couldn't find APMultiTracker's own location."; return false; }
+        string? actual;
+        try { actual = p.Sha256.Length == 0 ? null : HashOf(p.ExePath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = "The downloaded update is in use (perhaps by antivirus). Try again in a moment.";   // kept for then
+            return false;
+        }
+        if (actual == null || !string.Equals(actual, p.Sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            cfg.PendingUpdate = null;
+            try { ConfigStore.Save(cfg); } catch { }
+            error = actual == null
+                ? "The update has to be downloaded again (this version checks it more carefully). Check for updates again."
+                : "The downloaded update changed since it was checked, so it wasn't installed. Check for updates again.";
+            return false;
+        }
 
         string old = target + ".old";
         try
@@ -362,6 +386,12 @@ public sealed class Updater
         cfg.PendingUpdate = null;
         try { ConfigStore.Save(cfg); } catch { }
         return true;
+    }
+
+    private static string HashOf(string path)
+    {
+        using var f = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f)).ToLowerInvariant();
     }
 
     /// <summary>Startup hook for "Update automatically on next launch". True = installed, caller should relaunch.</summary>

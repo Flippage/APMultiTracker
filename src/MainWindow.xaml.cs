@@ -622,14 +622,28 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException($"Randomizers window open: {!detached}, expected {detached}.");
             var panel = _tracker.RandoPanel;
             if (panel.TabCount != 2) throw new InvalidOperationException($"The randomizers panel has {panel.TabCount} tabs, expected 2.");
-            foreach (var (tab, pivot, missing, want) in new[] { ("entrances", false, false, 4), ("entrances", false, true, 7),
-                                                                ("entrances", true, false, 2), ("demo", false, false, 2) })
+            var entrances = App.Tracker.Slots[1].Randomizers[0].Rows;
+            int open = entrances.Count(r => r.State == "open" && r.To.Count == 0);
+            if (open == 0) throw new InvalidOperationException("The demo has no reachable entrances to test New with.");
+            foreach (var (tab, pivot, missing, showNew, want) in new[] { ("entrances", false, false, false, 4), ("entrances", false, true, false, 7),
+                                                                         ("entrances", false, false, true, -1), ("entrances", false, true, true, 7),
+                                                                         ("entrances", true, false, true, 2), ("demo", false, false, true, 2) })
             {
                 App.Config.RandomizerTab = tab; App.Config.RandomizerPivot = pivot; App.Config.RandomizerShowMissing = missing;
+                App.Config.RandomizerShowNew = showNew;
                 panel.Refresh();
-                if (panel.RowCount != want)
-                    throw new InvalidOperationException($"Randomizers {tab} (pivot {pivot}, missing {missing}): {panel.RowCount} rows, expected {want}.");
+                if (want < 0)
+                {
+                    // Found ones plus the reachable ones, these with their answer hidden
+                    var listed = panel.Rows.Where(r => r.State != "header").ToList();
+                    if (listed.Count(r => r.State == "open") != open || listed.Any(r => r.State == "open" && r.Right != "???")
+                        || listed.Any(r => r.State == "unknown"))
+                        throw new InvalidOperationException($"Randomizers with New: {string.Join(", ", listed.Select(r => $"{r.Left}={r.Right}"))}.");
+                }
+                else if (panel.RowCount != want)
+                    throw new InvalidOperationException($"Randomizers {tab} (pivot {pivot}, missing {missing}, new {showNew}): {panel.RowCount} rows, expected {want}.");
             }
+            App.Config.RandomizerShowNew = true;
             App.Config.RandomizerTab = "entrances"; App.Config.RandomizerShowMissing = true;
             var groups = App.Tracker.Slots[1].Randomizers[0].Rows.GroupBy(r => r.Group).ToList();
             foreach (bool az in new[] { true, false })

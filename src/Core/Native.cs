@@ -6,6 +6,48 @@ namespace APMultiTracker;
 
 internal static class Native
 {
+    // ---------- Engine lifetime: Windows closes the engine when the app ends, however it ends ----------
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateJobObject(IntPtr attributes, string? name);
+    [DllImport("kernel32.dll")]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref JobLimits info, int size);
+    [DllImport("kernel32.dll")]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobLimits   // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public int LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public int ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public int PriorityClass, SchedulingClass;
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    private static IntPtr _job;
+
+    /// <summary>The process (and anything it starts) is closed by Windows as soon as this app's process ends, even if
+    /// it crashes or is killed. Best effort: false if Windows didn't allow it.</summary>
+    public static bool CloseWithApp(System.Diagnostics.Process process)
+    {
+        try
+        {
+            if (_job == IntPtr.Zero)
+            {
+                var job = CreateJobObject(IntPtr.Zero, null);
+                if (job == IntPtr.Zero) return false;
+                var limits = new JobLimits { LimitFlags = 0x2000 };   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<JobLimits>())) return false;
+                _job = job;   // kept open until the app ends: closing it is what closes the engine
+            }
+            return AssignProcessToJobObject(_job, process.Handle);
+        }
+        catch { return false; }
+    }
+
     // ---------- Dark title bar ----------
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);

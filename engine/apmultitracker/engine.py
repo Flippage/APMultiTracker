@@ -780,6 +780,7 @@ class SlotContext(CommonContext):
                 if e.get("map"):
                     by_map.setdefault(e["map"], set()).add(e["id"])
 
+        self.deferred_keys, self.deferred_callback = [], None
         keys = getattr(world, "found_entrances_datastorage_key", None)
         callback = getattr(world, "reconnect_found_entrances", None)
         if keys and callable(callback) and core.enforce_deferred_connections != DeferredEntranceMode.disabled:
@@ -1061,7 +1062,7 @@ class SlotContext(CommonContext):
             "in_logic": sum(1 for loc in locations + extras if loc["status"] == "in_logic"),
             "glitched": sum(1 for loc in locations if loc["status"] == "glitched"),
             "hinted": sum(1 for loc in locations if loc["hint"] and loc["status"] != "ignored"),
-            "ignored": len(core.ignored_locations & inputs["missing"]),
+            "ignored": sum(1 for loc in locations + extras if loc["status"] == "ignored"),
             "go_mode": go_mode,
             "goal": inputs["goal"],
             "auto_release": inputs["auto_release"],
@@ -1409,6 +1410,8 @@ class Engine:
         self.feed: dict[str, deque] = {}            # room -> recent messages (sent to the app when it connects)
         self.feed_recent: dict[str, dict] = {}      # room -> message key -> (time, slots that delivered it)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="apmt-logic")
+        self.logic_busy = 0   # only changed on the worker thread
+        self.temp_dirs: list[str] = []   # private YAML copies, deleted when the engine stops
         self.stop_event = asyncio.Event()
         self.tasks: set[asyncio.Task] = set()
 
@@ -1425,7 +1428,36 @@ class Engine:
             log.error(f"Task {task.get_name()} failed", exc_info=task.exception())
 
     async def run_logic(self, fn: Callable, *args):
-        return await asyncio.get_running_loop().run_in_executor(self.executor, fn, *args)
+        def job():
+            self.logic_busy += 1
+            try:
+                return fn(*args)
+            finally:
+                self.logic_busy -= 1
+        return await asyncio.get_running_loop().run_in_executor(self.executor, job)
+
+    @staticmethod
+    def sweep_temp_dirs() -> None:
+        """Private YAML copies left by an engine that didn't get to delete them (killed, or an older version)."""
+        import shutil
+        import tempfile
+        root = tempfile.gettempdir()
+        for entry in os.scandir(root):
+            if not entry.name.startswith("apmt-yaml-") or not entry.is_dir():
+                continue
+            pid = entry.name.split("-")[2]
+            try:
+                stale = not pid.isdigit() and time.time() - entry.stat().st_mtime > 86400 \
+                    or pid.isdigit() and int(pid) != os.getpid() and not pid_alive(int(pid))
+            except OSError:
+                continue
+            if stale:
+                shutil.rmtree(entry.path, ignore_errors=True)
+
+    def delete_temp_dirs(self) -> None:
+        import shutil
+        while self.temp_dirs:
+            shutil.rmtree(self.temp_dirs.pop(), ignore_errors=True)
 
     def yaml_world(self, folder: str):
         """Worker thread: generate from a folder of YAMLs once, shared by every slot that needs it."""
@@ -1477,7 +1509,7 @@ class Engine:
                 doc[game] = {**section, **fixed}
             return doc
 
-        private = tempfile.mkdtemp(prefix="apmt-yaml-")
+        private = tempfile.mkdtemp(prefix=f"apmt-yaml-{os.getpid()}-")
         found = 0
         if os.path.isdir(base):
             for entry in os.scandir(base):
@@ -1509,6 +1541,10 @@ class Engine:
             log.info(f"Generating from {slot_name}'s YAML only" if only_own else
                      f"Generating from YAMLs in {base} with the room's values for {len(patches)} player(s)")
             core.run_generator(None, None)
+        if core.player_folder_override != private:
+            shutil.rmtree(private, ignore_errors=True)   # not used
+        else:
+            self.temp_dirs.append(private)   # Universal Tracker reads it again when it regenerates: kept until we stop
         self.own_yaml_worlds[key] = core
         return core
 
@@ -1629,7 +1665,8 @@ class Engine:
         own_slots = frozenset(c.slot for c in self.slots.values() if c.room == room and c.slot is not None)
         data = args.get("data") or []
         text = "".join(str(p.get("text", "")) for p in data)
-        own_names = {c.slot_name for c in self.slots.values() if c.room == room}
+        own_names = {c.slot_name for c in self.slots.values() if c.room == room} \
+            | {name for (r, name) in self.lock_watchers if r == room}
         is_ours = args.get("slot") in own_slots or ctx.player_names.get(args.get("slot")) in own_names
         if kind in ("Join", "Part") and is_ours \
                 and ("Tracker" in (args.get("tags") or []) or "stopped tracking" in text):
@@ -1705,7 +1742,11 @@ class Engine:
         own = frozenset(c.slot for c in contexts)
         packets = []
         for h in hints:
-            packets.append(Hint(*h[:7], HintStatus(h[7] if len(h) > 7 else 0)).as_network_message())
+            try:
+                status = HintStatus(h[7] if len(h) > 7 else 0)
+            except ValueError:   # added by a newer Archipelago
+                status = HintStatus.HINT_UNSPECIFIED
+            packets.append(Hint(*h[:7], status).as_network_message())
         for receiver, item, location, finder, flags in items:
             parts = []
             add_json_text(parts, finder, type="player_id")
@@ -1752,17 +1793,37 @@ class Engine:
                 msg = None
                 try:
                     msg = json.loads(raw)
-                    await self.command(ws, msg)
-                except Exception as e:
+                except Exception:
                     log.error(traceback.format_exc())
-                    reply = {"type": "error", "message": str(e)}
-                    if isinstance(msg, dict) and msg.get("req") is not None:
-                        reply["req"] = msg["req"]
-                    await ws.send(json.dumps(reply))
+                    continue
+                if isinstance(msg, dict) and msg.get("cmd") in self.SLOW_COMMANDS:
+                    self.spawn(self.run_command(ws, msg), f"command {msg.get('cmd')}")
+                else:
+                    await self.run_command(ws, msg)
         except websockets.ConnectionClosed:
             pass
         finally:
             self.clients.discard(ws)
+
+    # These wait on a room or on logic for seconds: run them alongside, so chat, hiding checks and closing aren't held up.
+    # Everything else (track, untrack, ...) stays in order.
+    SLOW_COMMANDS = frozenset({"probe", "explain", "room_events", "render_events", "buy_hint", "hint_items",
+                               "item_names"})
+
+    async def run_command(self, ws, msg) -> None:
+        try:
+            await self.command(ws, msg)
+        except websockets.ConnectionClosed:
+            pass
+        except Exception as e:
+            log.error(traceback.format_exc())
+            reply = {"type": "error", "message": str(e)}
+            if isinstance(msg, dict) and msg.get("req") is not None:
+                reply["req"] = msg["req"]
+            try:
+                await ws.send(json.dumps(reply))
+            except websockets.ConnectionClosed:
+                pass
 
     async def command(self, ws, msg: dict) -> None:
         cmd = msg.get("cmd")
@@ -1928,10 +1989,10 @@ class Engine:
 def pid_alive(pid: int) -> bool:
     if sys.platform == "win32":
         import ctypes
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
         if not handle:
-            return False
+            return ctypes.get_last_error() == 5   # ERROR_ACCESS_DENIED: it exists, it just isn't ours to open
         try:
             return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: still running
         finally:
@@ -1956,6 +2017,17 @@ def main(*args: str) -> None:
     settings.no_gui = True  # headless: a missing ROM/folder setting must fail, not open a hidden file dialog
     engine = Engine(opts.port, opts.token, opts.parent)
     try:
+        Engine.sweep_temp_dirs()
+    except OSError:
+        pass
+    try:
         asyncio.run(engine.run())
     except OSError as e:
         log.error(f"Couldn't listen on port {opts.port}: {e}")
+    engine.delete_temp_dirs()
+    # Python would wait for a logic build still running on the worker thread before exiting (seconds, or minutes for
+    # a big YAML generation); there's nothing left to save, so leave now.
+    if engine.logic_busy:
+        log.info("Leaving a logic build unfinished")
+        logging.shutdown()
+        os._exit(0)

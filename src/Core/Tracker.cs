@@ -1085,7 +1085,9 @@ public sealed class TrackerStore
     {
         if (room == null || !_live.TryGetValue(room, out var live)) return;
         var msg = ParseFeed(m);
-        if (live.Log.Add(msg)) FeedAdded?.Invoke(live, msg);
+        if (!live.Log.Add(msg, out bool replaced)) return;
+        if (replaced) FeedMerged?.Invoke(live);
+        else FeedAdded?.Invoke(live, msg);
     }
 
     private static FeedMessage ParseFeed(JsonObject m, DateTime? time = null)

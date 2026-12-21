@@ -153,7 +153,7 @@ public sealed class RoomWatcher
 
     private async Task OnSlotChangedAsync(SlotView slot)
     {
-        if (slot.Status is not ("reconnecting" or "error")) return;
+        if (slot.IsOnline || slot.Status is not ("reconnecting" or "error")) return;   // in the room, e.g. a YAML problem
         var live = _store.Live.FirstOrDefault(l => l.Slots.Contains(slot));
         if (live == null || string.IsNullOrEmpty(live.World.RoomLink)) return;
         await CheckAsync(live.World, wake: true);

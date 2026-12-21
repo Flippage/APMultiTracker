@@ -294,7 +294,16 @@ public sealed class EngineHost
             catch (Exception ex) { Log.Error("engine", "Auto-update of the engine failed", ex); }
         }
 
-        try { _process = Launch(ApDir!, port); }
+        try
+        {
+            // One that's still loading (it took longer than we waited): keep waiting for it rather than start over
+            if (_process is { HasExited: false }) Log.Info("engine", "Still waiting for the engine that's starting");
+            else
+            {
+                _process = Launch(ApDir!, port);
+                if (!Native.CloseWithApp(_process)) Log.Warn("engine", "Couldn't tie the engine to the app; it closes itself when the app does");
+            }
+        }
         catch (Exception ex)
         {
             Log.Error("engine", "Couldn't start the engine", ex);
@@ -407,8 +416,12 @@ public sealed class EngineHost
     }
 
     /// <summary>Best effort on app exit (the engine also exits by itself once we're gone).</summary>
+    private bool _killed;
+
     public void KillNow()
     {
+        if (_killed) return;
+        _killed = true;
         _wantRunning = false;
         try { Task.Run(Client.ShutdownAsync).Wait(500); } catch { }
         try { if (_process is { HasExited: false } p && !p.WaitForExit(1500)) p.Kill(entireProcessTree: true); } catch { }
